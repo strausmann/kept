@@ -95,7 +95,8 @@ function withShelf() {
       },
       ownCodes: ['KX01'],
     }),
-    ...cellsOf({ kind: 'grid', across: 2, up: 4 }).map((c) =>
+    // Stored in the opposite order: only sorting by number counts them right.
+    ...[...cellsOf({ kind: 'grid', across: 2, up: 4 })].reverse().map((c) =>
       blank({
         id: cell(c.n),
         parentId: id,
