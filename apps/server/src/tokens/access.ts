@@ -103,6 +103,8 @@ export const TOKEN_ROUTES: Readonly<Record<string, Exclude<TokenAccess, 'none'>>
   // (the same label a person prints from a thing's page). Its setup, its status and its test send
   // stay the app's (NEVER_FOR_TOKENS below).
   'POST /api/v1/locations/:id/label-webhook/print': 'write',
+  // …and several at once, one request each to the receiver (the same labels, one call).
+  'POST /api/v1/locations/:id/label-webhook/print-many': 'write',
   // Undo: a token undoes only its own changes (audit/undo.ts).
   'POST /api/v1/audit/:eventId/undo': 'write',
   'POST /api/v1/audit/undo': 'write',
@@ -134,9 +136,10 @@ export const NEVER_FOR_TOKENS: readonly RegExp[] = [
   /\/share-links(\/|$)/,
   // 1.x (D248): a location's Paperless-ngx connection, its search and its thumbnails.
   /\/paperless(\/|$)/,
-  // 1.15.0 (kept#624): a location's label webhook: its address and secret, its status and its test
-  // send. Not `…/label-webhook/print`, which a write token may call.
-  /\/label-webhook(\/(test|status))?$/,
+  // 1.15.0 (kept#624): a location's label webhook: its address and secret, its status, its test
+  // send and the listing of what "print the contents" prints. Not `…/label-webhook/print` or
+  // `…/print-many`, which a write token may call.
+  /\/label-webhook(\/(test|status|targets))?$/,
   // #376: linking the Kept integration from the Home Assistant app is a person's decision.
   /^\/api\/v1\/home-assistant(\/|$)/,
   /^\/mcp(\/|$)/,

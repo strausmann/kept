@@ -16,6 +16,7 @@ import type { Resolve } from '../net/ssrf.js';
 import { postWebhook, verifyWebhook } from '../notify/webhook.js';
 import { sealLabelWebhookConfig } from './config.js';
 import { openLabelWebhook } from './connection.js';
+import { PRINTS_PER_MINUTE } from './limits.js';
 import { LabelPayloadSchema, labelPayloadSample } from './payload.js';
 import { sendLabel } from './send.js';
 
@@ -472,6 +473,7 @@ describe('who may call it with a token', () => {
       ['DELETE', url, undefined],
       ['GET', `${url}/status`, undefined],
       ['POST', `${url}/test`, {}],
+      ['GET', `${url}/targets?place=${randomUUID()}`, undefined],
     ] as const) {
       const res = await bearer(path, method, body);
       expect(res.statusCode, `${method} ${path}`).toBe(403);
@@ -623,6 +625,8 @@ describe('what is sent, and how it is authenticated', () => {
         'location',
         'quantity',
         'copies',
+        'job',
+        'test',
         'details',
         'params',
         'sent_at',
@@ -634,11 +638,15 @@ describe('what is sent, and how it is authenticated', () => {
       id: drill,
       name: 'Cordless drill',
       copies: 2,
+      test: false,
+      job: { index: 1, total: 1 },
       params: PARAMS,
       location: { id: home.id, name: 'Home' },
     });
     expect(json.details).not.toHaveProperty('printer');
     expect(headers['content-type']).toBe('application/json');
+    // A real print is not a test: no `Kept-Test` header either.
+    expect(headers['kept-test']).toBeUndefined();
   });
 
   it('delivery_id_follows_the_idempotency_key_and_is_fresh_without_one', async () => {
@@ -664,6 +672,14 @@ describe('what is sent, and how it is authenticated', () => {
     expect(ids[2]).not.toBe(ids[0]);
     expect(ids[3]).not.toBe(ids[4]); // no key: every send is its own
     expect(new Set([ids[0], ids[2], ids[3], ids[4]]).size).toBe(4);
+  });
+
+  it('settings_test_webhook_sample_is_marked_test', async () => {
+    ok(await put(ivy));
+    ok(await testSend(ivy));
+    const { json, headers } = first();
+    expect(json).toMatchObject({ test: true, job: { index: 1, total: 1 } });
+    expect(headers['kept-test']).toBe('true');
   });
 
   it('test_sends_a_sample_with_the_real_params', async () => {
@@ -1026,12 +1042,27 @@ describe('printing', () => {
     expect(rx.received).toHaveLength(0);
   });
 
-  it('print_rate_limit_30_per_minute', async () => {
+  it('print_rate_limit_is_300_labels_a_minute_per_location', async () => {
     ok(await put(ivy));
-    for (let i = 0; i < 30; i++) expect((await printDrill()).statusCode, String(i)).toBe(200);
+    expect(PRINTS_PER_MINUTE).toBe(300);
+    const key = limiterKey('label-webhook-print', home.id);
+    const used = () =>
+      db.pools.auth
+        .query<{ count: number }>('SELECT count FROM auth.sign_in_failures WHERE key = $1', [key])
+        .then((r) => r.rows[0]?.count ?? 0);
+    // 298 of the minute are gone (set directly: 300 real sends would only test the receiver).
+    await db.pools.auth.query(
+      `INSERT INTO auth.sign_in_failures (key, window_start, count, last_failure_at)
+       VALUES ($1, now(), 298, now()) ON CONFLICT (key) DO UPDATE SET count = 298, window_start = now()`,
+      [key],
+    );
+    expect((await printDrill()).statusCode).toBe(200); // the 299th
+    expect(await used()).toBe(299); // one print is one label
+    expect((await printDrill()).statusCode).toBe(200); // the 300th
     const res = await printDrill();
     expect(res.statusCode).toBe(429);
-    expect(rx.received).toHaveLength(30);
+    expect(res.headers['retry-after']).toBeDefined();
+    expect(rx.received).toHaveLength(2);
     // Per location: another location of the same person is not slowed.
     ok(await put(ivy, base(), second));
     expect((await printLabel(ivy, { kind: 'thing', id: secondThing }, {}, second)).statusCode).toBe(
@@ -1405,5 +1436,139 @@ describe('the secret never leaves', () => {
     );
     expect(JSON.stringify(cipher)).not.toContain(SECRET);
     expect(JSON.stringify(await auditOf())).not.toContain(SECRET);
+  });
+});
+
+describe('a print marked as a test, and the job of one label', () => {
+  const printKeyed = (key: string, extra: Record<string, unknown> = {}) =>
+    call(t, `/api/v1/locations/${home.id}/label-webhook/print`, {
+      as: ivy,
+      method: 'POST',
+      headers: { 'idempotency-key': key },
+      body: { target: { kind: 'thing', id: drill }, ...extra },
+    });
+  const printedAt = async () =>
+    (
+      await own<{ printed_at: Date | null }>(
+        db,
+        `SELECT printed_at FROM public.short_ids WHERE thing_id = $1 AND state = 'assigned' AND is_primary`,
+        [drill],
+      )
+    )[0]?.printed_at ?? null;
+  const unprint = () =>
+    own(db, 'UPDATE public.short_ids SET printed_at = NULL WHERE thing_id = $1', [drill]);
+  const used = async () =>
+    (
+      await db.pools.auth.query<{ count: number }>(
+        'SELECT count FROM auth.sign_in_failures WHERE key = $1',
+        [limiterKey('label-webhook-print', home.id)],
+      )
+    ).rows[0]?.count ?? 0;
+
+  it('print_accepts_the_test_flag_and_marks_the_request_as_a_test_with_the_real_data', async () => {
+    ok(await put(ivy));
+    ok(await printDrill(ivy, { copies: 2 }));
+    ok(await printDrill(ivy, { copies: 2, test: true }));
+    const [real, marked] = rx.received.map((r) => ({
+      headers: r.headers,
+      json: JSON.parse(r.body.toString('utf8')),
+    }));
+    expect(real?.json.test).toBe(false);
+    expect(real?.headers['kept-test']).toBeUndefined();
+    expect(marked?.json.test).toBe(true);
+    expect(marked?.headers['kept-test']).toBe('true');
+    // The same label, byte for byte, apart from the mark, this send's job and its time.
+    const strip = (j: Record<string, unknown>) => ({
+      ...j,
+      test: undefined,
+      job: undefined,
+      sent_at: undefined,
+    });
+    expect(strip(marked?.json)).toEqual(strip(real?.json));
+    // `test` takes a boolean only.
+    for (const test of ['yes', 1, null]) {
+      expect((await printDrill(ivy, { test })).statusCode, String(test)).toBe(400);
+    }
+  });
+
+  it('real_prints_are_marked_not_test', async () => {
+    ok(await put(ivy));
+    ok(await printDrill(ivy));
+    ok(await printDrill(ivy, { test: false }));
+    for (const r of rx.received) {
+      expect(JSON.parse(r.body.toString('utf8')).test).toBe(false);
+      expect(r.headers['kept-test']).toBeUndefined();
+    }
+  });
+
+  it('test_print_marks_nothing_printed', async () => {
+    ok(await put(ivy));
+    await unprint();
+    ok(await printDrill(ivy, { test: true }));
+    expect(rx.received).toHaveLength(1);
+    expect(await printedAt()).toBeNull();
+    // The real one does.
+    ok(await printDrill(ivy));
+    expect(await printedAt()).not.toBeNull();
+  });
+
+  it('test_print_audit_says_test', async () => {
+    ok(await put(ivy));
+    ok(await printDrill(ivy, { test: true }));
+    ok(await printDrill(ivy));
+    const [marked, real] = (await auditOf()).filter((a) => a.action === 'label_webhook.print');
+    expect(marked?.diff).toMatchObject({ status: { after: 'sent' }, test: { after: true } });
+    expect(real?.diff).not.toHaveProperty('test');
+  });
+
+  it('test_print_counts_against_label_limit', async () => {
+    ok(await put(ivy));
+    expect(await used()).toBe(0);
+    ok(await printDrill(ivy, { test: true }));
+    expect(await used()).toBe(1);
+    ok(await printDrill(ivy));
+    expect(await used()).toBe(2);
+  });
+
+  it('single_print_is_job_of_one', async () => {
+    ok(await put(ivy));
+    ok(await printDrill(ivy));
+    ok(await printDrill(ivy));
+    const jobs = rx.received.map((r) => JSON.parse(r.body.toString('utf8')).job);
+    for (const job of jobs) {
+      expect(job).toMatchObject({ index: 1, total: 1 });
+      expect(job.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+    }
+    expect(jobs[0].id).not.toBe(jobs[1].id); // each print is a job of its own
+  });
+
+  it('replay_keeps_job_id', async () => {
+    ok(await put(ivy));
+    await own(
+      db,
+      `CREATE FUNCTION public.t_refuse_print_audit() RETURNS trigger LANGUAGE plpgsql AS
+       $$ BEGIN RAISE EXCEPTION 'audit refused'; END $$`,
+    );
+    await own(
+      db,
+      `CREATE TRIGGER t_refuse_print_audit BEFORE INSERT ON public.audit_events
+         FOR EACH ROW WHEN (NEW.action = 'label_webhook.print')
+         EXECUTE FUNCTION public.t_refuse_print_audit()`,
+    );
+    try {
+      // The audit fails after the send, so nothing is stored for the key and the repeat goes out
+      // again: as the same job.
+      ok(await printKeyed('job-key-1'));
+      ok(await printKeyed('job-key-1'));
+      ok(await printKeyed('job-key-2'));
+      const ids = rx.received.map((r) => JSON.parse(r.body.toString('utf8')).job.id);
+      expect(ids[1]).toBe(ids[0]);
+      expect(ids[2]).not.toBe(ids[0]);
+    } finally {
+      await own(db, 'DROP TRIGGER t_refuse_print_audit ON public.audit_events');
+      await own(db, 'DROP FUNCTION public.t_refuse_print_audit()');
+    }
   });
 });

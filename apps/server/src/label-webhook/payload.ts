@@ -15,6 +15,11 @@ import { typeKeySql } from '../types/graph.js';
 
 export type LabelTarget = { kind: 'thing' | 'place'; id: string };
 
+/** The print job a label belongs to: one id for everything one person asked to print at once,
+ * `index` counting from 1 and `total` the labels of the whole job (a single print is 1 of 1). A
+ * receiver that fills a sheet collects the labels of one job. */
+export type LabelJob = { id: string; index: number; total: number };
+
 /** The object has no short code yet: its label can't be printed (the route answers 409). */
 export class LabelCodePendingError extends Error {
   constructor() {
@@ -27,6 +32,11 @@ export class LabelCodePendingError extends Error {
 const baseOf = (publicUrl: string) => publicUrl.replace(/\/+$/, '');
 
 const Location = z.strictObject({ id: z.string(), name: z.string() });
+const Job = z.strictObject({
+  id: z.string(),
+  index: z.number().int().min(1),
+  total: z.number().int().min(1),
+});
 
 const Envelope = {
   event: z.literal('label.print'),
@@ -39,6 +49,10 @@ const Envelope = {
   path: z.array(z.string()),
   location: Location,
   copies: z.number().int(),
+  job: Job,
+  /** True when the person chose "Send as test" (and for the settings page's sample): the receiver
+   * simulates and prints nothing. Real prints carry false. */
+  test: z.boolean(),
   params: z.record(z.string(), z.string()),
   sent_at: z.string(),
 };
@@ -73,6 +87,11 @@ export const LabelPayloadSchema = z.discriminatedUnion('kind', [
     kind: z.literal('place'),
     details: z.strictObject({
       place_kind: z.string(),
+      /** The furniture this place is a compartment of (a shelf's cube, a rack's slot): its short
+       * code and name. Null for furniture itself and for any other place. */
+      compartment_of: z
+        .strictObject({ short_code: z.string().nullable(), name: z.string() })
+        .nullable(),
       children: z.number().int(),
       things: z.number().int(),
     }),
@@ -83,6 +102,8 @@ export type LabelPayload = z.infer<typeof LabelPayloadSchema>;
 type Args = {
   target: LabelTarget;
   copies: number;
+  job: LabelJob;
+  test: boolean;
   publicUrl: string;
   params: Record<string, string>;
   now: Date;
@@ -120,6 +141,7 @@ type PlaceRecord = {
   short_code: string | null;
   children: number;
   things: number;
+  compartment_of: { short_code: string | null; name: string } | null;
 };
 
 /**
@@ -156,6 +178,8 @@ const envelopeOf = async (
     path: pathOf(r.location_name, r.path),
     location: { id: r.location_id, name: r.location_name },
     copies: args.copies,
+    job: { ...args.job },
+    test: args.test,
     params: { ...args.params },
     sent_at: args.now.toISOString(),
   };
@@ -220,6 +244,11 @@ async function placePayload(client: pg.ClientBase, args: Args): Promise<LabelPay
     `SELECT pl.id, pl.location_id, l.name AS location_name, pl.name, pl.kind_key,
             ${pathSql('pl.parent_id', 'NULL::uuid')} AS path,
             ${shownCodeSql('place_id', 'pl.id')} AS short_code,
+            (SELECT jsonb_build_object('short_code', ${shownCodeSql('place_id', 'par.id')},
+                                       'name', par.name)
+               FROM public.places par
+              WHERE par.id = pl.parent_id AND par.deleted_at IS NULL
+                AND par.layout IS NOT NULL AND pl.cell IS NOT NULL) AS compartment_of,
             (SELECT count(*)::int FROM public.places c
               WHERE c.parent_id = pl.id AND c.deleted_at IS NULL) AS children,
             (SELECT count(*)::int FROM public.things t
@@ -244,13 +273,18 @@ async function placePayload(client: pg.ClientBase, args: Args): Promise<LabelPay
   return {
     ...env,
     kind: 'place',
-    details: { place_kind: r.kind_key, children: r.children, things: r.things },
+    details: {
+      place_kind: r.kind_key,
+      compartment_of: r.compartment_of,
+      children: r.children,
+      things: r.things,
+    },
   };
 }
 
 /**
- * An invented label of each kind's shape, for "Test webhook": same keys as a real payload, values
- * that belong to nobody.
+ * An invented label, for "Test webhook": same keys as a real payload, values that belong to
+ * nobody, marked `test: true` like any test send.
  */
 export function labelPayloadSample(
   publicUrl: string,
@@ -270,6 +304,8 @@ export function labelPayloadSample(
     location: { id: '0190f3a2-0000-7000-8000-000000000001', name: 'Home' },
     quantity: 1,
     copies: 1,
+    job: { id: '0190f3a2-0000-7000-8000-0000000000a1', index: 1, total: 1 },
+    test: true,
     details: {
       type: 'Power tool',
       brand: 'ExampleBrand',

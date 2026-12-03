@@ -13,6 +13,8 @@ import type { LabelPayload } from './payload.js';
 // - a secret without a header name: `Kept-Signature` only;
 // - no secret: no auth header and no signature, even when a header name is saved (a header with
 //   nothing in it is never sent).
+// A test send (`test`, the person's "Send as test", or the settings page's sample) adds
+// `Kept-Test: true`; the payload says `test: true` as well. The receiver simulates, never prints.
 // The answer carries the delivery code and the HTTP status, never what the receiver wrote back
 // (postWebhook doesn't read the body).
 
@@ -26,6 +28,8 @@ export type SendLabelArgs = {
   /** What makes two sends the same delivery (the request's Idempotency-Key and body); none: each
    * send is its own. */
   deliveryKey?: string;
+  /** A test send: `Kept-Test: true` (the payload carries `test: true` too). */
+  test?: boolean;
   timeoutMs?: number;
   fetchFor?: WebhookFetch;
 };
@@ -36,7 +40,10 @@ export function sendLabel(args: SendLabelArgs): Promise<WebhookResult> {
     allowPrivate: args.allowPrivate,
     unsigned: !config.secret,
     deliveryId: eventId('label', args.deliveryKey ?? randomUUID()),
-    ...(config.secret && args.headerName ? { headers: { [args.headerName]: config.secret } } : {}),
+    headers: {
+      ...(config.secret && args.headerName ? { [args.headerName]: config.secret } : {}),
+      ...(args.test ? { 'Kept-Test': 'true' } : {}),
+    },
     ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
     ...(args.fetchFor ? { fetchFor: args.fetchFor } : {}),
   });

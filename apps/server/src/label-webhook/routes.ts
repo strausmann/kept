@@ -27,8 +27,11 @@ import {
   secretOf,
 } from './config.js';
 import { openLabelWebhook } from './connection.js';
+import { MAX_COPIES, PRINTS_PER_MINUTE, TESTS_PER_MINUTE } from './limits.js';
 import { LabelCodePendingError, labelPayload, labelPayloadSample } from './payload.js';
+import { jobIdOf, printManyRoutes } from './print-many.js';
 import { sendLabel } from './send.js';
+import { targetRoutes } from './targets.js';
 
 // A location's label webhook (kept#624, kept#421's payload): one address that receives a label's
 // data when someone prints it. The web's contract is its own api/label-webhook module.
@@ -41,7 +44,9 @@ import { sendLabel } from './send.js';
 //
 // Using it (every member with `labels.use`; module `labels`):
 // GET    /api/v1/locations/:id/label-webhook/status   → {configured}  (no address, no header name)
-// POST   /api/v1/locations/:id/label-webhook/print    {target: {kind, id}, copies?} → {ok, status}
+// POST   /api/v1/locations/:id/label-webhook/print    {target: {kind, id}, copies?, test?} → {ok, status}
+// POST   /api/v1/locations/:id/label-webhook/print-many  (print-many.ts) one request per target
+// GET    /api/v1/locations/:id/label-webhook/targets  (targets.ts) what "print the contents" prints
 //
 // - Only url is required. `secret` omitted (or an empty field) keeps the saved one, `null` clears
 //   it, text replaces it; with no secret there is no auth header and no signature. A changed address or
@@ -55,9 +60,7 @@ import { sendLabel } from './send.js';
 //   and the audit is written afterwards, in its own transaction, whether or not the receiver
 //   answered. A receiver that hangs holds no database connection.
 
-export const TESTS_PER_MINUTE = 6;
-export const PRINTS_PER_MINUTE = 30;
-export const MAX_COPIES = LABEL_WEBHOOK_MAX_COPIES;
+export { MAX_COPIES, PRINTS_PER_MINUTE, TESTS_PER_MINUTE };
 
 const IdParams = z.object({ id: z.uuid() });
 const Iso = z.iso.datetime({ offset: true });
@@ -84,6 +87,8 @@ const PrintBody = z
   .object({
     target: z.object({ kind: z.enum(['thing', 'place']), id: z.uuid() }).strict(),
     copies: z.number().int().min(1).max(MAX_COPIES).optional(),
+    /** "Send as test": the same label, marked `test`, and nothing is marked printed. */
+    test: z.boolean().optional(),
   })
   .strict();
 
@@ -423,6 +428,7 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
         config: opened.config,
         payload: labelPayloadSample(deps.env.KEPT_PUBLIC_URL, opened.config.params),
         allowPrivate: await allowPrivateAddresses(pools),
+        test: true,
         ...(timeoutMs ? { timeoutMs } : {}),
       });
       return result.ok
@@ -483,10 +489,18 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
       const scope = requireScope(req);
       const { target } = req.body;
       const copies = req.body.copies ?? 1;
+      const test = req.body.test === true;
 
       const keyHeader = req.headers[IDEMPOTENCY_HEADER];
       const key = (Array.isArray(keyHeader) ? keyHeader[0] : keyHeader)?.trim() || undefined;
       const requestHash = hashRequest(req.method, req.url, req.body);
+      // One label is a job of one. The same key and request is the same job, so a repeat that
+      // reaches the receiver again (see the known limits below) carries the id it had.
+      const job = {
+        id: jobIdOf(key ? `${scope.userId}|${key}|${requestHash}` : null),
+        index: 1,
+        total: 1,
+      };
 
       // 1. As the caller: may they print here, is a webhook set up, and did this very request
       //    (same Idempotency-Key) already go out? Then its answer is replayed: no second send,
@@ -526,6 +540,8 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
           return await labelPayload(client, {
             target,
             copies,
+            job,
+            test,
             publicUrl: deps.env.KEPT_PUBLIC_URL,
             params: opened.config.params,
             now: new Date(),
@@ -563,6 +579,7 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
         // The same key and request is the same delivery, so the receiver can drop a send it
         // already took when a repeat reaches it (see the known limits above).
         ...(key ? { deliveryKey: `${scope.userId}|${key}|${requestHash}` } : {}),
+        test,
         ...(timeoutMs ? { timeoutMs } : {}),
       });
 
@@ -591,9 +608,10 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
         const written = await withScope(pools.app, scope, async (tx, client) => {
           const record = async () => {
             // A label the receiver took counts as printed, as "Printed OK?" on a batch makes it:
-            // the first time is kept. A refusal or a timeout leaves it unprinted. Same transaction
+            // the first time is kept. A refusal or a timeout leaves it unprinted, and a test send
+            // never marks anything: nothing was printed. Same transaction
             // as the audit and the key, so a repeat of this request never gets here again.
-            if (result.ok) {
+            if (result.ok && !test) {
               await client.query(
                 `UPDATE public.short_ids SET printed_at = coalesce(printed_at, now())
                   WHERE code = $1 AND location_id = $2 AND state = 'assigned'`,
@@ -610,6 +628,7 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
                 id: target.id,
                 copies,
                 status: result.ok ? 'sent' : result.error,
+                ...(test ? { test: true } : {}),
               },
               requestId: req.id,
             });
@@ -640,6 +659,12 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
       };
     },
   );
+
+  // Printing several labels, and which labels "print the contents" means: one request per target
+  // through the same sealed target and sender as the single print above.
+  const shared = { openOf, inLocation, timeoutMs };
+  printManyRoutes(app, deps, shared);
+  targetRoutes(app, deps, shared);
 }
 
 const hasKeys = (o: object) => Object.keys(o).length > 0;

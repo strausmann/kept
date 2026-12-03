@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { TestApp } from '../../test/app.js';
 import { type TestDb, testDb } from '../../test/db.js';
-import { type Person, peopleApp, person } from '../../test/people.js';
+import { call, type Person, peopleApp, person } from '../../test/people.js';
 import {
   builtinType,
   createLocation,
@@ -42,6 +42,7 @@ let brandId: string;
 const PUBLIC_URL = 'https://kept.example.invalid';
 const NOW = new Date('2026-12-02T10:11:12.345Z');
 const PARAMS = { printer: 'ql-820nwb', media: '62mm' };
+const JOB = { id: '0190f3a2-5b7c-7d10-9e21-3c4d5e6f7a8b', index: 1, total: 1 };
 
 const shortCodeOf = (id: string, col: 'thing_id' | 'place_id') =>
   own<{ code: string }>(
@@ -56,9 +57,18 @@ async function raw(
   as: Person = ivy,
   copies = 2,
   params: Record<string, string> = PARAMS,
+  extra: { job?: typeof JOB; test?: boolean } = {},
 ) {
   const payload = await withScope(db.pools.app, { userId: as.userId, mfa: true }, (_tx, c) =>
-    labelPayload(c, { target, copies, publicUrl: PUBLIC_URL, params, now: NOW }),
+    labelPayload(c, {
+      target,
+      copies,
+      job: extra.job ?? JOB,
+      test: extra.test ?? false,
+      publicUrl: PUBLIC_URL,
+      params,
+      now: NOW,
+    }),
   );
   const text = JSON.stringify(payload);
   return { text, json: JSON.parse(text) as Record<string, unknown>, payload };
@@ -141,6 +151,8 @@ describe('label payload', () => {
         'location',
         'quantity',
         'copies',
+        'job',
+        'test',
         'details',
         'params',
         'sent_at',
@@ -168,6 +180,8 @@ describe('label payload', () => {
       name: 'Cordless drill',
       quantity: 1,
       copies: 2,
+      job: JOB,
+      test: false,
       location: { id: home.id, name: 'Home' },
       params: PARAMS,
       sent_at: '2026-12-02T10:11:12.345Z',
@@ -240,6 +254,8 @@ describe('label payload', () => {
         'path',
         'location',
         'copies',
+        'job',
+        'test',
         'details',
         'params',
         'sent_at',
@@ -250,9 +266,9 @@ describe('label payload', () => {
       name: 'Shelf 2',
       path: ['Home', 'Garage'],
       short_code: 'P3H8WN',
-      details: { place_kind: 'shelf', children: 0, things: 2 },
+      details: { place_kind: 'shelf', compartment_of: null, children: 0, things: 2 },
     });
-    expect(keysOf(json.details)).toEqual(['children', 'place_kind', 'things']);
+    expect(keysOf(json.details)).toEqual(['children', 'compartment_of', 'place_kind', 'things']);
     expect(json).not.toHaveProperty('quantity');
     expect(LabelPayloadSchema.safeParse(json).success).toBe(true);
     const parent = await raw({ kind: 'place', id: garage }).catch((e) => e);
@@ -331,6 +347,8 @@ describe('label payload', () => {
       labelPayload(c, {
         target: { kind: 'thing', id: drill },
         copies: 1,
+        job: JOB,
+        test: false,
         publicUrl: `${PUBLIC_URL}/`,
         params: {},
         now: NOW,
@@ -416,5 +434,86 @@ describe('label payload sample', () => {
     const sample = JSON.parse(JSON.stringify(labelPayloadSample(PUBLIC_URL, PARAMS)));
     expect(keysOf(sample)).toEqual(keysOf(real));
     expect(keysOf(sample.details)).toEqual(keysOf(real.details));
+  });
+});
+
+describe('what a receiver is told besides the label', () => {
+  it('the_job_and_the_test_flag_are_what_the_caller_names', async () => {
+    const job = { id: '0190f3a2-5b7c-7d10-9e21-000000000009', index: 3, total: 7 };
+    const real = (await raw({ kind: 'thing', id: drill }, ivy, 1, PARAMS, { job })).json;
+    expect(real).toMatchObject({ job, test: false });
+    const marked = (await raw({ kind: 'thing', id: drill }, ivy, 1, PARAMS, { job, test: true }))
+      .json;
+    expect(marked).toMatchObject({ job, test: true });
+    // Nothing else about the label changes with the flag.
+    expect({ ...marked, test: false }).toEqual(real);
+  });
+
+  it('the_sample_is_marked_test_and_a_job_of_one', () => {
+    const sample = labelPayloadSample(PUBLIC_URL, PARAMS);
+    expect(sample.test).toBe(true);
+    expect(sample.job).toMatchObject({ index: 1, total: 1 });
+  });
+});
+
+describe('a compartment says which furniture it belongs to', () => {
+  /** A cube shelf made from the built-in template: the furniture and its compartments. */
+  async function cubeShelf() {
+    const room = (
+      await call(t, `/api/v1/locations/${home.id}/places`, {
+        as: ivy,
+        body: { name: 'Hobby room', kindKey: 'room' },
+      })
+    ).json() as { id: string };
+    const res = await call(t, `/api/v1/locations/${home.id}/places/from-template`, {
+      as: ivy,
+      body: {
+        parentId: room.id,
+        template: { builtin: 'cube_2x4' },
+        name: 'Cube shelf',
+        orientation: 'upright',
+        code: 'KX01',
+        codePattern: '{parent}-F{col:02}{row:02}',
+      },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json() as { place: { id: string }; compartments: { id: string; n: number }[] };
+  }
+
+  it('compartment_payload_names_its_furniture', async () => {
+    const made = await cubeShelf();
+    const fach = made.compartments.find((c) => c.n === 1)?.id as string;
+    const furniture = made.place.id;
+    // Places get a short code when someone asks for one: the furniture and one compartment did.
+    for (const [id, code] of [
+      [furniture, 'F8R2NT'],
+      [fach, 'C4B9XD'],
+    ] as const) {
+      await own(
+        db,
+        `INSERT INTO public.short_ids (code, location_id, place_id) VALUES ($1, $2, $3)`,
+        [code, home.id, id],
+      );
+    }
+    const furnitureCode = 'F8R2NT';
+    const inside = (await raw({ kind: 'place', id: fach })).json.details as Record<string, unknown>;
+    expect(inside.compartment_of).toEqual({ short_code: furnitureCode, name: 'Cube shelf' });
+    // The furniture itself, and a place that is not a compartment, say null.
+    const piece = (await raw({ kind: 'place', id: furniture })).json.details as Record<
+      string,
+      unknown
+    >;
+    expect(piece.compartment_of).toBeNull();
+    const plain = (await raw({ kind: 'place', id: shelf })).json.details as Record<string, unknown>;
+    expect(plain.compartment_of).toBeNull();
+    // A place added to the furniture by hand has no cell: not a compartment.
+    const byHand = await place(db, home, 'Tray on top', furniture);
+    await own(
+      db,
+      `INSERT INTO public.short_ids (code, location_id, place_id) VALUES ('T4Y8KM', $1, $2)`,
+      [home.id, byHand],
+    );
+    const tray = (await raw({ kind: 'place', id: byHand })).json.details as Record<string, unknown>;
+    expect(tray.compartment_of).toBeNull();
   });
 });
