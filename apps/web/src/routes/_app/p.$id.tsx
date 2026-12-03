@@ -42,7 +42,6 @@ import {
   TrashIcon,
 } from '@/components/icons';
 import { IdChip } from '@/components/id-chip';
-import { builderSearch } from '@/components/label-webhook/browser-list';
 import { PrintToWebhookDialog } from '@/components/label-webhook/print-dialog';
 import { PrintManyDialog } from '@/components/label-webhook/print-many-dialog';
 import { useWebhookRoute } from '@/components/label-webhook/use-webhook-route';
@@ -635,8 +634,13 @@ function LabelRow({ place, location }: { place: PlaceView; location: LocationDet
       }}
       isOpen={printingContents}
       onOpenChange={setPrintingContents}
-      onPrintInBrowser={(list) =>
-        void navigate({ to: '/labels', search: builderSearch(location.id, list) })
+      // As without a webhook: /labels resolves "everything unprinted in this place" itself (it has
+      // no "all" or depth options; those exist only on the webhook path).
+      onPrintInBrowser={() =>
+        void navigate({
+          to: '/labels',
+          search: { loc: location.id, unprinted: 1, place: place.id },
+        })
       }
     />
   ) : null;

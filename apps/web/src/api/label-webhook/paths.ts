@@ -13,6 +13,8 @@ export const labelWebhookPaths = {
   test: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/test`,
   print: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/print`,
   printMany: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/print-many`,
+  printJob: (locationId: string, jobId: string) =>
+    `${V1}/locations/${seg(locationId)}/label-webhook/print-jobs/${seg(jobId)}`,
   targets: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/targets`,
 };
 
@@ -22,5 +24,6 @@ export const LABEL_WEBHOOK_METHODS: Record<keyof typeof labelWebhookPaths, reado
   test: ['POST'],
   print: ['POST'],
   printMany: ['POST'],
+  printJob: ['GET'],
   targets: ['GET'],
 };

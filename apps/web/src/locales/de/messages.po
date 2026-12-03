@@ -30755,3 +30755,31 @@ msgstr "Welche Etiketten"
 #: src/components/label-webhook/print-many-dialog.tsx
 msgid "With the label of {unit}"
 msgstr "Mit dem Etikett von {unit}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Has no label code yet. A test doesn't give it one: print it for real first."
+msgstr "Hat noch keinen Etikettencode. Ein Test vergibt keinen: Drucke es zuerst richtig."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Labels sent"
+msgstr "Gesendete Etiketten"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Starting…"
+msgstr "Wird gestartet …"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "You can close this. The labels keep going out."
+msgstr "Du kannst das schließen. Die Etiketten gehen weiter hinaus."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{PRINT_JOB_MAX, plural, one {A print takes at most # label at once. Choose fewer.} other {A print takes at most # labels at once. Choose fewer.}}"
+msgstr "{PRINT_JOB_MAX, plural, one {Ein Druck nimmt höchstens # Etikett auf einmal. Wähle weniger.} other {Ein Druck nimmt höchstens # Etiketten auf einmal. Wähle weniger.}}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{sentText} of {sumText} sent"
+msgstr "{sentText} von {sumText} gesendet"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{sentText} of {sumText} sent as a test"
+msgstr "{sentText} von {sumText} als Test gesendet"

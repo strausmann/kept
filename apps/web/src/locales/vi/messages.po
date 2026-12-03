@@ -22797,3 +22797,31 @@ msgstr "Những nhãn nào"
 #: src/components/label-webhook/print-many-dialog.tsx
 msgid "With the label of {unit}"
 msgstr "Kèm nhãn của {unit}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Has no label code yet. A test doesn't give it one: print it for real first."
+msgstr "Chưa có mã nhãn. Bản thử không cấp mã: hãy in thật trước."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Labels sent"
+msgstr "Nhãn đã gửi"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Starting…"
+msgstr "Đang bắt đầu…"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "You can close this. The labels keep going out."
+msgstr "Bạn có thể đóng mục này. Các nhãn vẫn tiếp tục được gửi đi."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{PRINT_JOB_MAX, plural, one {A print takes at most # label at once. Choose fewer.} other {A print takes at most # labels at once. Choose fewer.}}"
+msgstr "{PRINT_JOB_MAX, plural, one {Một lần in nhận tối đa # nhãn mỗi lần. Hãy chọn ít hơn.} other {Một lần in nhận tối đa # nhãn mỗi lần. Hãy chọn ít hơn.}}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{sentText} of {sumText} sent"
+msgstr "Đã gửi {sentText} trên {sumText}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{sentText} of {sumText} sent as a test"
+msgstr "Đã gửi thử {sentText} trên {sumText}"

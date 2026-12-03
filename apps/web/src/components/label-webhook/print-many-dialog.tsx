@@ -7,17 +7,24 @@
  * - the **contents** of a place or a container, which the server lists as the caller (what was
  *   never printed or all of it, right here or everything inside, with its own label or without).
  *
- * The count is said before anything is sent. One click is one print: one request to the receiver
- * per label, in the order shown, as one job (`usePrintMany`). When some were not taken, the sheet
- * stays with "7 of 10 printed", says which and why, and offers to send exactly those again.
- * "Print in browser instead" hands the same list to the caller's older way.
+ * The count is said before anything is sent. One click is one print job on the server (at most 500
+ * labels): the answer comes at once, the labels go out one after another behind it, and the sheet
+ * shows how far it is ("12 of 40 sent", asked every second) until the job is done. When some were
+ * not taken, the sheet stays with "7 of 10 printed", says which and why, and offers to send exactly
+ * those again as a new job. "Print in browser instead" hands the same list to the caller's older way.
  */
 import { plural } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useInvalidateThing } from '@/api/inventory/thing-api';
-import { useContentsTargets, usePrintMany } from '@/api/label-webhook/queries';
-import type { ContentsQuery, PrintManyResult } from '@/api/label-webhook/types';
+import { useContentsTargets, usePrintJob, usePrintMany } from '@/api/label-webhook/queries';
+import {
+  type ContentsQuery,
+  PRINT_JOB_MAX,
+  type PrintJob,
+  type PrintJobTarget,
+  type PrintManyBody,
+} from '@/api/label-webhook/types';
 import { markJustPrinted } from '@/components/labels/just-printed';
 import { Notice, useErrorText } from '@/components/page';
 import { useInvalidateBrowse } from '@/components/places/api';
@@ -56,7 +63,9 @@ export type ManySource =
 function useResultWords() {
   const { t } = useLingui();
   const reasonWords = useReasonWords();
-  return (r: PrintManyResult): string => {
+  return (r: PrintJobTarget): string => {
+    if (r.status === 'skipped' && r.error === 'needs_label_code')
+      return t`Has no label code yet. A test doesn't give it one: print it for real first.`;
     if (r.status === 'skipped') return t`Not tried: an earlier label could not be sent.`;
     if (r.error === 'not_found') return t`Not found, or not yours to print.`;
     if (r.error === 'label_code_pending') return t`Its ID is still being made.`;
@@ -94,49 +103,76 @@ export function PrintManyDialog({
   const [test, setTest] = useState(false);
   const [withFirst, setWithFirst] = useState(true);
   const [which, setWhich] = useState<'unprinted' | 'all'>('unprinted');
-  const [depth, setDepth] = useState<'direct' | 'all'>('direct');
+  const [depth, setDepth] = useState<'direct' | 'all'>('all');
   const [withSelf, setWithSelf] = useState(false);
-  /** What the last print came to, when something was not taken. */
+  /** The job this sheet started and follows: what was asked, and how the request was made. */
+  const [started, setStarted] = useState<{
+    id: string;
+    asked: ManyTarget[];
+    test: boolean;
+  } | null>(null);
+  /** What the finished job came to, when something was not taken. */
   const [outcome, setOutcome] = useState<{
-    results: PrintManyResult[];
+    results: PrintJobTarget[];
     test: boolean;
     asked: ManyTarget[];
   } | null>(null);
+  /** The jobs already dealt with, so that polling again never marks or says it twice. */
+  const finished = useRef(new Set<string>());
 
   const print = usePrintMany(locationId, {
     // Here, not in a `mutate` call: it has to happen when the sheet was closed while sending.
-    onSuccess: ({ results }, request) => {
-      const sent = results.filter((r) => r.status === 'sent');
-      const asked = request.targets as ManyTarget[];
-      // A test marks nothing: no amber tape, and nothing for the lists to refresh.
-      if (!request.test) {
-        markJustPrinted(
-          sent.map((r) => asked.find((a) => a.kind === r.kind && a.id === r.id)?.code ?? null),
-        );
-        void invalidateThing();
-        void invalidateBrowse();
-      }
-      if (sent.length === results.length) {
-        toast({
-          title: request.test
-            ? plural(sent.length, {
-                one: '# test label sent to the printer',
-                other: '# test labels sent to the printer',
-              })
-            : plural(sent.length, {
-                one: '# label sent to the printer',
-                other: '# labels sent to the printer',
-              }),
-          tone: 'ok',
-        });
-        if (!request.test) onPrinted?.();
-        onOpenChange(false);
-      } else {
-        setOutcome({ results, test: request.test === true, asked });
-      }
+    onSuccess: (job, request) => {
+      setStarted({ id: job.printJobId, asked: lastAsked.current, test: request.test === true });
     },
   });
   const { reset } = print;
+  /** What the request in flight stands for (names for the result lines), kept beside it. */
+  const lastAsked = useRef<ManyTarget[]>([]);
+  const job = usePrintJob(locationId, started?.id ?? null);
+
+  // The job is done: mark what went out, say how it went, close the sheet when all was taken.
+  // This runs while the sheet is closed too (it stays mounted), so a close never loses it.
+  useEffect(() => {
+    const done = job.data;
+    if (!started || !done || (done.status !== 'done' && done.status !== 'failed')) return;
+    if (finished.current.has(done.id)) return;
+    finished.current.add(done.id);
+    const sent = done.results.filter((r) => r.status === 'sent');
+    // A test marks nothing: no amber tape, and nothing for the lists to refresh.
+    if (!started.test) {
+      markJustPrinted(
+        sent.map(
+          (r) =>
+            r.shortCode ??
+            started.asked.find((a) => a.kind === r.kind && a.id === r.id)?.code ??
+            null,
+        ),
+      );
+      void invalidateThing();
+      void invalidateBrowse();
+    }
+    if (done.status === 'done' && sent.length === done.results.length) {
+      toast({
+        title: started.test
+          ? plural(sent.length, {
+              one: '# test label sent to the printer',
+              other: '# test labels sent to the printer',
+            })
+          : plural(sent.length, {
+              one: '# label sent to the printer',
+              other: '# labels sent to the printer',
+            }),
+        tone: 'ok',
+      });
+      if (!started.test) onPrinted?.();
+      setStarted(null);
+      onOpenChange(false);
+    } else {
+      setOutcome({ results: done.results, test: started.test, asked: started.asked });
+      setStarted(null);
+    }
+  }, [job.data, started, invalidateThing, invalidateBrowse, onPrinted, onOpenChange]);
 
   // Each opening starts fresh: one copy, a real print, the first label in, nothing done yet.
   useEffect(() => {
@@ -145,9 +181,10 @@ export function PrintManyDialog({
       setTest(false);
       setWithFirst(true);
       setWhich('unprinted');
-      setDepth('direct');
+      setDepth('all');
       setWithSelf(false);
       setOutcome(null);
+      setStarted(null);
       reset();
     }
   }, [isOpen, reset]);
@@ -170,11 +207,34 @@ export function PrintManyDialog({
   }, [source, withFirst, listing.data]);
   const counting = source.type === 'contents' && listing.isPending;
 
-  const pending = print.isPending;
-  const send = (list: readonly ManyTarget[]) => {
+  const running = started !== null;
+  const pending = print.isPending || running;
+  /** Explicit targets (a list, or what is sent again), or the source the server lists itself. */
+  const send = (list: readonly ManyTarget[], viaSource = false) => {
     setOutcome(null);
-    print.mutate({ targets: [...list], copies, ...(test ? { test } : {}) });
+    lastAsked.current = [...list];
+    const body: PrintManyBody =
+      viaSource && source.type === 'contents'
+        ? {
+            source: {
+              type: 'contents',
+              root: { kind: source.root.kind, id: source.root.id },
+              which,
+              depth,
+              self: withSelf,
+            },
+            copies,
+            ...(test ? { test } : {}),
+          }
+        : {
+            targets: list.map((x) => ({ kind: x.kind, id: x.id })),
+            copies,
+            ...(test ? { test } : {}),
+          };
+    print.mutate(body);
   };
+  /** How far a running job is: the labels it sends, and how many are dealt with. */
+  const progress: PrintJob | undefined = running ? job.data : undefined;
 
   const plain = (x: ManyTarget) => x.name || x.code || '…';
   /** Inside running text, the name keeps its own direction (bidi-isolated). */
@@ -184,11 +244,18 @@ export function PrintManyDialog({
   const taken = total - notTaken.length;
   const takenText = fmt.num(taken);
   const totalText = fmt.num(total);
-  const nameOf = (r: PrintManyResult) => {
+  const nameOf = (r: PrintJobTarget) => {
     const a = outcome?.asked.find((x) => x.kind === r.kind && x.id === r.id);
     return a ? plain(a) : '…';
   };
-  const failure = print.isError ? errorText(print.error) : null;
+  const sentText = fmt.num(progress?.processed ?? 0);
+  const sumText = fmt.num(progress?.total ?? 0);
+  const tooMany = source.type === 'list' && targets.length > PRINT_JOB_MAX;
+  const failure = print.isError
+    ? errorText(print.error)
+    : job.isError
+      ? errorText(job.error)
+      : null;
   const unit = source.type === 'contents' ? isolate(source.root.name) : '';
 
   return (
@@ -199,7 +266,34 @@ export function PrintManyDialog({
       className="data-entering:animate-[kept-sheet-in_200ms_cubic-bezier(0.23,1,0.32,1)] data-exiting:animate-[kept-sheet-out_150ms_ease-out_forwards]"
     >
       <div className="grid gap-3">
-        {outcome ? (
+        {running ? (
+          <div className="grid gap-2" data-testid="print-progress">
+            <p role="status" className="m-0 text-[15px] font-semibold text-ink">
+              {progress && progress.total > 0 ? (
+                progress.test ? (
+                  <Trans>
+                    {sentText} of {sumText} sent as a test
+                  </Trans>
+                ) : (
+                  <Trans>
+                    {sentText} of {sumText} sent
+                  </Trans>
+                )
+              ) : (
+                <Trans>Starting…</Trans>
+              )}
+            </p>
+            <progress
+              className="h-2 w-full overflow-hidden rounded-full accent-ok"
+              max={Math.max(progress?.total ?? 0, 1)}
+              value={progress?.processed ?? 0}
+              aria-label={t`Labels sent`}
+            />
+            <p className="m-0 text-small text-ink-2">
+              <Trans>You can close this. The labels keep going out.</Trans>
+            </p>
+          </div>
+        ) : outcome ? (
           <div className="grid gap-2" data-testid="print-result">
             <p role="status" className="m-0 text-[15px] font-semibold text-ink">
               {outcome.test ? (
@@ -275,6 +369,14 @@ export function PrintManyDialog({
                   {targets.length > 3 ? ' …' : ''}
                 </p>
               ) : null}
+              {tooMany ? (
+                <p className="m-0 text-small text-danger">
+                  {plural(PRINT_JOB_MAX, {
+                    one: 'A print takes at most # label at once. Choose fewer.',
+                    other: 'A print takes at most # labels at once. Choose fewer.',
+                  })}
+                </p>
+              ) : null}
               {listing.data && listing.data.pending > 0 ? (
                 <p className="m-0 text-small text-ink-2">
                   {plural(listing.data.pending, {
@@ -338,8 +440,8 @@ export function PrintManyDialog({
             <Button
               variant="primary"
               isPending={pending}
-              isDisabled={counting || targets.length === 0 || listing.isError}
-              onPress={() => send(targets)}
+              isDisabled={counting || targets.length === 0 || listing.isError || tooMany}
+              onPress={() => send(targets, source.type === 'contents')}
               className="min-h-11 w-full transition-[color,background-color,filter,transform] duration-150 ease-out data-pressed:scale-[0.97] md:w-auto md:min-w-28"
             >
               {pending ? (

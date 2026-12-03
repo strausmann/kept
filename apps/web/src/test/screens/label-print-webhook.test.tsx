@@ -448,6 +448,12 @@ describe('Print to the webhook', () => {
     expect(pathOf(router)).not.toBe('/labels');
     await user.click(within(dialog).getByRole('button', { name: 'Print in browser instead' }));
     await waitFor(() => expect(pathOf(router)).toBe('/labels'));
+    // The browser way is /labels' own "everything unprinted in this place": no depth options.
+    expect(router.state.location.search).toMatchObject({
+      loc: IDS.home,
+      unprinted: 1,
+      place: INV_IDS.place.office,
+    });
   });
 
   it('send_as_test: the switch sends the label marked as a test and marks nothing printed', async () => {

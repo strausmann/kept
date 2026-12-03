@@ -23,10 +23,12 @@ import type {
   LabelWebhook,
   LabelWebhookInput,
   LabelWebhookReason,
+  PrintJob,
+  PrintJobTarget,
   PrintLabelBody,
   PrintManyBody,
-  PrintManyResult,
 } from './types';
+import { PRINT_JOB_MAX } from './types';
 
 type Saved = { webhook: Omit<LabelWebhook, 'hasSecret'>; secret: string | null };
 type Store = {
@@ -40,6 +42,10 @@ type Store = {
   refused: Map<string, LabelWebhookReason>;
   /** The jobs the receiver has seen, in order: the id and the labels (ids, in order). */
   jobs: { id: string; labels: string[]; test: boolean }[];
+  /** The print jobs made, by id, with who may read them. */
+  printJobs: Map<string, { locationId: string; copies: number; job: PrintJob }>;
+  /** While on, a new print job waits (`queued`) until `workLabelJob()` runs it. */
+  holdJobs: boolean;
 };
 const stores = new WeakMap<MockState, Store>();
 const storeOf = (state: MockState): Store => {
@@ -52,6 +58,8 @@ const storeOf = (state: MockState): Store => {
       sent: [],
       refused: new Map(),
       jobs: [],
+      printJobs: new Map(),
+      holdJobs: false,
     };
     stores.set(state, s);
   }
@@ -84,11 +92,19 @@ export function failLabelTargets(
   }
 }
 
+/** Makes a new print job wait until `workLabelJob()` runs it (`false`: runs at once, the default). */
+export function holdLabelJobs(state: MockState, hold: boolean): void {
+  storeOf(state).holdJobs = hold;
+}
+
 /** The jobs the mock receiver has seen (print of several): the job id, its labels, test or not. */
 export const labelJobs = (state: MockState) => storeOf(state).jobs;
 
 /** The labels the mock receiver was sent, in order (a replay is not sent again). */
 export const labelsSent = (state: MockState) => storeOf(state).sent;
+
+/** The ids of the print jobs made, in order. */
+export const labelPrintJobIds = (state: MockState) => [...storeOf(state).printJobs.keys()];
 
 /** For tests and the demo: a location with a label webhook already set up. */
 export function seedLabelWebhook(
@@ -110,6 +126,151 @@ export function seedLabelWebhook(
 const viewOf = (s: Saved): LabelWebhook => ({ ...s.webhook, hasSecret: s.secret !== null });
 const status = (reason: string) =>
   /^http_(\d+)$/.exec(reason) ? Number(reason.slice(5)) : undefined;
+
+type Row = {
+  id: string;
+  locationId: string;
+  deletedAt: string | null;
+  name: string | null;
+  shortCode: string | null;
+  labelPrinted?: boolean;
+};
+const rowOf = (state: MockState, kind: 'thing' | 'place', id: string): Row | undefined =>
+  (kind === 'thing' ? state.inventory.things : state.inventory.places).find((x) => x.id === id) as
+    | Row
+    | undefined;
+
+/** A furniture's compartments in counting order, with the furniture first when asked. */
+function compartmentRefs(
+  state: MockState,
+  locationId: string,
+  placeId: string,
+  self: boolean,
+): { kind: 'place'; id: string }[] {
+  const root = state.inventory.places.find((x) => x.id === placeId);
+  if (!root || root.locationId !== locationId || root.deletedAt) return [];
+  const kids = state.inventory.places
+    .filter((k) => k.parentId === placeId && !k.deletedAt && k.cell)
+    .sort((a, b) => (a.cell?.n ?? 0) - (b.cell?.n ?? 0));
+  return [...(self ? [root] : []), ...kids].map((x) => ({ kind: 'place' as const, id: x.id }));
+}
+
+/** What GET …/targets lists (the server's walk, as the mock has the inventory), or null. */
+function contentsOf(
+  state: MockState,
+  locationId: string,
+  q: {
+    place: string | null;
+    container: string | null;
+    which: string;
+    depth: string;
+    self: boolean;
+  },
+): ContentsList | null {
+  const { places, things } = state.inventory;
+  const live = <T extends { deletedAt: string | null; locationId: string }>(x: T) =>
+    x.deletedAt === null && x.locationId === locationId;
+  const root = q.place
+    ? places.find((x) => x.id === q.place && live(x))
+    : things.find((x) => x.id === q.container && live(x));
+  if (!root) return null;
+  const all = q.depth === 'all';
+  const byName = (a: { name: string | null }, b: { name: string | null }) =>
+    (a.name ?? '').localeCompare(b.name ?? '', undefined, { numeric: true });
+  const out: { kind: 'thing' | 'place'; row: Row }[] = [];
+  const thingWith = (t: (typeof things)[number]) => {
+    out.push({ kind: 'thing', row: t });
+    if (all)
+      for (const c of things.filter((x) => x.containerId === t.id && live(x)).sort(byName))
+        thingWith(c);
+  };
+  const placeWith = (pl: (typeof places)[number], top: boolean) => {
+    if (!top && !pl.isUnplaced) out.push({ kind: 'place', row: pl });
+    for (const t of things.filter((x) => x.placeId === pl.id && live(x)).sort(byName)) thingWith(t);
+    if (all)
+      for (const k of places.filter((x) => x.parentId === pl.id && live(x)).sort(byName))
+        placeWith(k, false);
+  };
+  if (q.place) placeWith(root as (typeof places)[number], true);
+  else
+    for (const t of things.filter((x) => x.containerId === q.container && live(x)).sort(byName))
+      thingWith(t);
+  const wanted = out.filter((o) => q.which === 'all' || !o.row.labelPrinted);
+  const mine = q.self && !('isUnplaced' in root && root.isUnplaced);
+  const list = mine ? [{ kind: q.place ? 'place' : 'thing', row: root as Row }, ...wanted] : wanted;
+  const printable = list.filter((o) => o.kind === 'place' || o.row.shortCode !== null);
+  const kept = printable.slice(0, PRINT_JOB_MAX);
+  return {
+    targets: kept.map((o) => ({
+      kind: o.kind as 'thing' | 'place',
+      id: o.row.id,
+      name: o.row.name ?? '',
+      shortCode: o.row.shortCode,
+    })),
+    pending: list.length - printable.length,
+    more: printable.length - kept.length,
+  };
+}
+
+/**
+ * Works a print job off, the way the server's worker does: each pending target in order, the
+ * receiver's refusals (`failLabelWebhook`, `failLabelTargets`), a place with no code given one,
+ * what is taken marked printed (not in a test). `limit` stops after that many targets and leaves
+ * the job `running` (a progress test); without it the job is done. A label that could not be
+ * sent at all stops the rest as `skipped`.
+ */
+export function workLabelJob(state: MockState, printJobId: string, limit = Infinity): void {
+  const store = storeOf(state);
+  const found = store.printJobs.get(printJobId);
+  if (!found) return;
+  const { job, locationId, copies } = found;
+  job.status = 'running';
+  let stopped = false;
+  let done = 0;
+  for (const t of job.results) {
+    if (t.status !== 'pending') continue;
+    if (done >= limit) break;
+    done += 1;
+    const row = rowOf(state, t.kind, t.id);
+    if (stopped || !row) {
+      t.status = stopped ? 'skipped' : 'failed';
+      if (!stopped) t.error = 'not_found';
+      continue;
+    }
+    const reason = store.failure ?? store.refused.get(t.id) ?? null;
+    const http = reason ? status(reason) : undefined;
+    if (reason && http === undefined) {
+      t.status = 'failed';
+      t.error = reason;
+      stopped = true;
+    } else if (reason) {
+      t.status = 'rejected';
+      t.receiverStatus = http as number;
+      t.error = reason;
+    } else {
+      if (!row.shortCode && !job.test)
+        row.shortCode = `N${String(store.sent.length + 1).padStart(5, '0')}`;
+      t.status = 'sent';
+      t.receiverStatus = 200;
+      if (row.shortCode) t.shortCode = row.shortCode;
+      store.sent.push({
+        locationId,
+        body: { target: { kind: t.kind, id: t.id }, copies, ...(job.test ? { test: true } : {}) },
+      });
+      const seen = store.jobs.find((j) => j.id === job.id);
+      if (seen) seen.labels.push(t.id);
+      else store.jobs.push({ id: job.id, labels: [t.id], test: job.test });
+      if (!job.test) row.labelPrinted = true;
+    }
+  }
+  job.processed = job.results.filter(
+    (t) => t.index !== null && t.status !== 'pending' && t.status !== 'sending',
+  ).length;
+  if (job.results.every((t) => t.status !== 'pending')) {
+    job.status = 'done';
+    job.finishedAt = new Date().toISOString();
+  }
+}
 
 export function labelWebhookMockRoutes(state: MockState): MockRoute[] {
   const loc = (id: string) => state.locations.find((l) => l.id === id);
@@ -258,20 +419,20 @@ export function labelWebhookMockRoutes(state: MockState): MockRoute[] {
       if (!store.saved.has(id)) return notFound();
       const b = (body ?? {}) as PrintManyBody;
       const copies = b.copies ?? 1;
-      const targets = Array.isArray(b.targets) ? b.targets : [];
+      const given = Array.isArray(b.targets) ? b.targets : null;
       if (
-        targets.length < 1 ||
-        targets.length > 100 ||
-        targets.some((t) => t.kind !== 'thing' && t.kind !== 'place') ||
-        new Set(targets.map((t) => `${t.kind}:${t.id}`)).size !== targets.length ||
+        (given === null) === (b.source === undefined) ||
+        (given !== null && (given.length < 1 || given.length > PRINT_JOB_MAX)) ||
+        (given?.some((t) => t.kind !== 'thing' && t.kind !== 'place') ?? false) ||
+        (given !== null && new Set(given.map((t) => `${t.kind}:${t.id}`)).size !== given.length) ||
         !Number.isInteger(copies) ||
         copies < 1 ||
         copies > LABEL_WEBHOOK_MAX_COPIES ||
-        (b.job && b.job.offset + targets.length > b.job.total)
+        (b.test !== undefined && typeof b.test !== 'boolean')
       )
         return err(400, 'validation', 'The request is not valid.');
       const key = headers['idempotency-key'];
-      const request = JSON.stringify([targets, copies, b.test === true, b.job ?? null]);
+      const request = JSON.stringify([given, b.source ?? null, copies, b.test === true]);
       if (key) {
         const stored = store.replies.get(`${id}|${key}`);
         if (stored) {
@@ -280,49 +441,66 @@ export function labelWebhookMockRoutes(state: MockState): MockRoute[] {
           return reply(stored.status, stored.body);
         }
       }
-      const rows = (kind: 'thing' | 'place'): { id: string; labelPrinted?: boolean }[] =>
-        kind === 'thing' ? state.inventory.things : state.inventory.places;
-      const results: PrintManyResult[] = [];
-      const labels: string[] = [];
-      let stopped = false;
-      for (const t of targets) {
-        const row = rows(t.kind).find((x) => x.id === t.id);
-        if (!row) {
-          results.push({ ...t, status: 'failed', error: 'not_found' });
-          continue;
-        }
-        if (stopped) {
-          results.push({ ...t, status: 'skipped' });
-          continue;
-        }
-        const reason = store.failure ?? store.refused.get(t.id) ?? null;
-        const http = reason ? status(reason) : undefined;
-        if (reason && http === undefined) {
-          results.push({ ...t, status: 'failed', error: reason });
-          stopped = true;
-        } else if (reason) {
-          results.push({ ...t, status: 'rejected', receiverStatus: http, error: reason });
-        } else {
-          results.push({ ...t, status: 'sent', receiverStatus: 200 });
-          labels.push(t.id);
-          store.sent.push({
-            locationId: id,
-            body: { target: t, copies, ...(b.test ? { test: true } : {}) },
+      const refs: { kind: 'thing' | 'place'; id: string }[] =
+        given ??
+        (() => {
+          const src = b.source as NonNullable<PrintManyBody['source']>;
+          if (src.type === 'compartments')
+            return compartmentRefs(state, id, src.placeId, src.self === true);
+          const list = contentsOf(state, id, {
+            place: src.root.kind === 'place' ? src.root.id : null,
+            container: src.root.kind === 'container' ? src.root.id : null,
+            which: src.which ?? 'unprinted',
+            depth: src.depth ?? 'all',
+            self: src.self === true,
           });
-          // As the single print: a label the receiver took is printed, but never by a test.
-          if (!b.test) row.labelPrinted = true;
-        }
-      }
-      const jobId = b.job?.id ?? `job-${store.jobs.length + 1}`;
-      const known = store.jobs.find((j) => j.id === jobId);
-      if (known) known.labels.push(...labels);
-      else store.jobs.push({ id: jobId, labels, test: b.test === true });
+          return list === null ? [] : list.targets.map((t) => ({ kind: t.kind, id: t.id }));
+        })();
+      if (refs.length === 0) return err(400, 'validation', 'There is nothing to print.');
+      if (refs.length > PRINT_JOB_MAX)
+        return err(400, 'validation', `A print job takes at most ${PRINT_JOB_MAX} labels.`);
+      // What the server decides before the job exists, and the numbers over what is left.
+      let index = 0;
+      const targets: PrintJobTarget[] = refs.map((r) => {
+        const row = rowOf(state, r.kind, r.id);
+        if (!row || row.locationId !== id || row.deletedAt)
+          return { ...r, index: null, status: 'failed', error: 'not_found' };
+        if (!row.shortCode && r.kind === 'thing')
+          return { ...r, index: null, status: 'failed', error: 'label_code_pending' };
+        if (!row.shortCode && b.test === true)
+          return { ...r, index: null, status: 'skipped', error: 'needs_label_code' };
+        index += 1;
+        return { ...r, index, status: 'pending' };
+      });
+      const printJobId = `print-job-${store.printJobs.size + 1}-${Math.random().toString(16).slice(2, 8)}`;
+      const job: PrintJob = {
+        id: printJobId,
+        status: index === 0 ? 'done' : 'queued',
+        test: b.test === true,
+        copies,
+        total: index,
+        processed: 0,
+        results: targets,
+        error: null,
+        createdAt: new Date().toISOString(),
+        finishedAt: index === 0 ? new Date().toISOString() : null,
+      };
+      store.printJobs.set(printJobId, { locationId: id, copies, job });
+      if (index > 0 && !store.holdJobs) workLabelJob(state, printJobId);
       const answer = {
-        status: 200,
-        body: { job: { id: jobId, total: b.job?.total ?? labels.length }, results },
+        status: 202,
+        body: { printJobId, total: index, notSendable: targets.filter((t) => t.index === null) },
       };
       if (key) store.replies.set(`${id}|${key}`, { request, ...answer });
       return reply(answer.status, answer.body);
+    }),
+    route('GET', p.printJob(':id', ':jobId'), ({ params }) => {
+      const id = params.id as string;
+      const refused = member(id);
+      if (refused) return refused;
+      const found = storeOf(state).printJobs.get(params.jobId as string);
+      if (!found || found.locationId !== id) return notFound();
+      return found.job;
     }),
     route('GET', p.targets(':id'), ({ params, query }) => {
       const id = params.id as string;
@@ -331,59 +509,14 @@ export function labelWebhookMockRoutes(state: MockState): MockRoute[] {
       const placeId = query.get('place');
       const containerId = query.get('container');
       if (!placeId === !containerId) return err(400, 'validation', 'The request is not valid.');
-      const which = query.get('which') ?? 'unprinted';
-      const depth = query.get('depth') ?? 'direct';
-      const wantSelf = query.get('self') === '1';
-      const { places, things } = state.inventory;
-      const live = <T extends { deletedAt: string | null; locationId: string }>(x: T) =>
-        x.deletedAt === null && x.locationId === id;
-      const root = placeId
-        ? places.find((x) => x.id === placeId && live(x))
-        : things.find((x) => x.id === containerId && live(x));
-      if (!root) return notFound();
-      const byName = (a: { name: string | null }, b: { name: string | null }) =>
-        (a.name ?? '').localeCompare(b.name ?? '', undefined, { numeric: true });
-      const out: {
-        kind: 'thing' | 'place';
-        row: { id: string; name: string | null; shortCode: string | null; labelPrinted?: boolean };
-      }[] = [];
-      const thingWith = (t: (typeof things)[number]) => {
-        out.push({ kind: 'thing', row: t });
-        if (depth === 'all')
-          for (const c of things.filter((x) => x.containerId === t.id && live(x)).sort(byName))
-            thingWith(c);
-      };
-      const placeWith = (pl: (typeof places)[number], top: boolean) => {
-        if (!top && !pl.isUnplaced) out.push({ kind: 'place', row: pl });
-        for (const t of things.filter((x) => x.placeId === pl.id && live(x)).sort(byName))
-          thingWith(t);
-        if (depth === 'all')
-          for (const k of places.filter((x) => x.parentId === pl.id && live(x)).sort(byName))
-            placeWith(k, false);
-      };
-      if (placeId) placeWith(root as (typeof places)[number], true);
-      else
-        for (const t of things
-          .filter((x) => x.containerId === containerId && live(x))
-          .sort(byName)) {
-          // A container's contents: depth `direct` lists what is in it, not what is in those.
-          thingWith(t);
-        }
-      const wanted = out.filter((o) => which === 'all' || !o.row.labelPrinted);
-      const mine = wantSelf && !('isUnplaced' in root && root.isUnplaced);
-      const all = mine ? [{ kind: placeId ? 'place' : 'thing', row: root }, ...wanted] : wanted;
-      const printable = all.filter((o) => o.kind === 'place' || o.row.shortCode !== null);
-      const list: ContentsList = {
-        targets: printable.map((o) => ({
-          kind: o.kind as 'thing' | 'place',
-          id: o.row.id,
-          name: o.row.name ?? '',
-          shortCode: o.row.shortCode,
-        })),
-        pending: all.length - printable.length,
-        more: 0,
-      };
-      return list;
+      const list = contentsOf(state, id, {
+        place: placeId,
+        container: containerId,
+        which: query.get('which') ?? 'unprinted',
+        depth: query.get('depth') ?? 'all',
+        self: query.get('self') === '1',
+      });
+      return list === null ? notFound() : list;
     }),
   ];
 }

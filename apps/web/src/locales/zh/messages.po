@@ -22346,3 +22346,31 @@ msgstr "哪些标签"
 #: src/components/label-webhook/print-many-dialog.tsx
 msgid "With the label of {unit}"
 msgstr "包含 {unit} 的标签"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Has no label code yet. A test doesn't give it one: print it for real first."
+msgstr "还没有标签代码。测试不会分配代码：请先真正打印一次。"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Labels sent"
+msgstr "已发送的标签"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Starting…"
+msgstr "正在开始…"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "You can close this. The labels keep going out."
+msgstr "你可以关闭这里。标签会继续发出。"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{PRINT_JOB_MAX, plural, one {A print takes at most # label at once. Choose fewer.} other {A print takes at most # labels at once. Choose fewer.}}"
+msgstr "{PRINT_JOB_MAX, plural, one {一次打印最多接受 # 张标签。请选少一些。} other {一次打印最多接受 # 张标签。请选少一些。}}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{sentText} of {sumText} sent"
+msgstr "已发送 {sentText}/{sumText}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{sentText} of {sumText} sent as a test"
+msgstr "已作为测试发送 {sentText}/{sumText}"

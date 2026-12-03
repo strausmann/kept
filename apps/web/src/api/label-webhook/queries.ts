@@ -20,10 +20,10 @@ import type {
   LabelWebhookStatus,
   LabelWebhookTestResult,
   PrintFailureDetails,
+  PrintJob,
+  PrintJobCreated,
   PrintLabelBody,
-  PrintManyAnswer,
   PrintManyBody,
-  PrintManyResult,
   PrintResult,
 } from './types';
 
@@ -33,6 +33,7 @@ export const labelWebhookKeys = {
   status: (locationId: string) => ['label-webhook', 'status', locationId] as const,
   targets: (locationId: string, q: ContentsQuery) =>
     ['label-webhook', 'targets', locationId, q] as const,
+  job: (locationId: string, jobId: string) => ['label-webhook', 'job', locationId, jobId] as const,
 };
 
 export const IDEMPOTENCY_KEY = 'idempotency-key';
@@ -73,7 +74,8 @@ export const labelWebhookApi = {
       [IDEMPOTENCY_KEY]: idempotencyKey,
     }),
   printMany: (locationId: string, body: PrintManyBody, idempotencyKey: string) =>
-    api.post<PrintManyAnswer>(p.printMany(locationId), body, { [IDEMPOTENCY_KEY]: idempotencyKey }),
+    api.post<PrintJobCreated>(p.printMany(locationId), body, { [IDEMPOTENCY_KEY]: idempotencyKey }),
+  printJob: (locationId: string, jobId: string) => api.get<PrintJob>(p.printJob(locationId, jobId)),
   targets: (locationId: string, q: ContentsQuery) =>
     api.get<ContentsList>(`${p.targets(locationId)}?${contentsQuery(q)}`),
 };
@@ -221,95 +223,46 @@ export function printFailure(details: Record<string, unknown>): PrintFailureDeta
 }
 
 /** What to print and how, for several labels at once. */
-export type PrintManyRequest = { targets: LabelTarget[]; copies?: number; test?: boolean };
+export type PrintManyRequest = PrintManyBody;
 
-/** What a print of several labels came to: one result per target, in the order asked. */
-export type PrintManyOutcome = {
-  jobId: string;
-  results: PrintManyResult[];
-  auditRecorded: boolean;
-};
+/** The polling interval while a job runs. */
+const JOB_POLL_MS = 1000;
 
-/** What one call to the server takes: more than this goes out as several calls of one job. */
-export const PRINT_MANY_CALL = 100;
-
-/** These stop a print: the receiver could not be reached or told Kept no, so the rest would meet the same. */
-const stopsTheRest = (r: PrintManyResult) =>
-  r.status === 'failed' && r.error !== 'not_found' && r.error !== 'label_code_pending';
-
-const rows = <T>(list: readonly T[], size: number): T[][] =>
-  Array.from({ length: Math.ceil(list.length / size) }, (_, i) =>
-    list.slice(i * size, (i + 1) * size),
-  );
-
-/** The fingerprint of a print of several labels: a key is reused only for the very same one. */
+/** The request's fingerprint: a key is reused only for the very same request. */
 const manyFingerprint = (r: PrintManyRequest) =>
-  JSON.stringify([r.targets.map((t) => `${t.kind}:${t.id}`), r.copies ?? 1, r.test === true]);
+  JSON.stringify([
+    r.targets?.map((t) => `${t.kind}:${t.id}`) ?? null,
+    r.source ?? null,
+    r.copies ?? 1,
+    r.test === true,
+  ]);
 
 /**
- * Print several labels: one click is one print, one job at the receiver (a list of more than
- * `PRINT_MANY_CALL` goes out as several calls with the same job id, in order; the first call that
- * can't send stops the rest as skipped). Keys follow `usePrintLabel`'s rule: one key per call is
- * kept for a retry only when Kept gave no answer, and for the very same request; another request
- * ("Resend the unprinted" is a shorter list) has its own keys.
+ * Print several labels: one click is one print job on the server (up to 500 labels), made by one
+ * request that answers at once with how many labels it sends and which targets it cannot. The
+ * labels themselves are sent afterwards, one after another, by the server; `usePrintJob` follows
+ * the job. The key follows `usePrintLabel`'s rule: kept for a retry only when Kept gave no answer
+ * (the server then answers the same job, never a second), renewed after any Kept answer, and
+ * another request ("Send the unprinted again" is a shorter list) has its own.
  *
- * One at a time: while a print runs, `mutate`/`mutateAsync` do nothing. `opts.onSuccess` runs with
- * the outcome and the request, even when the component that asked has gone.
+ * One at a time: while the request runs, `mutate`/`mutateAsync` do nothing. `opts.onSuccess` runs
+ * with the created job and the request, even when the component that asked has gone.
  */
 export function usePrintMany(
   locationId: string,
-  opts: { onSuccess?: (outcome: PrintManyOutcome, request: PrintManyRequest) => void } = {},
+  opts: { onSuccess?: (job: PrintJobCreated, request: PrintManyRequest) => void } = {},
 ) {
-  const last = useRef<{ fingerprint: string; key: string; jobId: string } | null>(null);
+  const last = useRef<{ fingerprint: string; key: string } | null>(null);
   const busy = useRef(false);
-  const m = useMutation<PrintManyOutcome, Error, PrintManyRequest>({
-    mutationFn: async (request) => {
+  const m = useMutation<PrintJobCreated, Error, PrintManyRequest>({
+    mutationFn: (request) => {
       const f = manyFingerprint(request);
-      if (last.current?.fingerprint !== f) {
-        last.current = { fingerprint: f, key: newPrintKey(), jobId: crypto.randomUUID() };
-      }
-      const { key, jobId } = last.current;
-      const calls = rows(request.targets, PRINT_MANY_CALL);
-      const results: PrintManyResult[] = [];
-      let auditRecorded = true;
-      let stopped = false;
-      for (const [i, call] of calls.entries()) {
-        if (stopped) {
-          results.push(
-            ...call.map((t) => ({ kind: t.kind, id: t.id, status: 'skipped' as const })),
-          );
-          continue;
-        }
-        const body: PrintManyBody = {
-          targets: call.map((t) => ({ kind: t.kind, id: t.id })),
-          copies: request.copies ?? 1,
-          ...(request.test ? { test: true } : {}),
-          // One call needs no job of its own: the server makes it. Several share one.
-          ...(calls.length > 1
-            ? { job: { id: jobId, offset: i * PRINT_MANY_CALL, total: request.targets.length } }
-            : {}),
-        };
-        try {
-          const answer = await labelWebhookApi.printMany(locationId, body, `${key}-${i}`);
-          results.push(...answer.results);
-          if (answer.auditRecorded === false) auditRecorded = false;
-          stopped = answer.results.some(stopsTheRest);
-        } catch (e) {
-          // The first call failing is the print failing (offline, 429, 409, 404…): the error.
-          // A later one leaves what went out as it is, and the rest unsent.
-          if (i === 0) throw e;
-          const error = isApiError(e) ? e.code : 'network';
-          results.push(
-            ...call.map((t) => ({ kind: t.kind, id: t.id, status: 'failed' as const, error })),
-          );
-          stopped = true;
-        }
-      }
-      return { jobId, results, auditRecorded };
+      if (last.current?.fingerprint !== f) last.current = { fingerprint: f, key: newPrintKey() };
+      return labelWebhookApi.printMany(locationId, request, last.current.key);
     },
-    onSuccess: (outcome, request) => {
+    onSuccess: (job, request) => {
       last.current = null;
-      opts.onSuccess?.(outcome, request);
+      opts.onSuccess?.(job, request);
     },
     onError: (e) => {
       if (keptAnswered(e)) last.current = null;
@@ -336,6 +289,21 @@ export function usePrintMany(
     [mutateAsync],
   );
   return { ...m, mutate: guardedMutate, mutateAsync: guardedMutateAsync };
+}
+
+/** A print job's state, asked again every second until it is done (or has failed). */
+export function usePrintJob(locationId: string, jobId: string | null) {
+  return useQuery({
+    queryKey: labelWebhookKeys.job(locationId, jobId ?? ''),
+    queryFn: () => labelWebhookApi.printJob(locationId, jobId as string),
+    enabled: jobId !== null,
+    gcTime: 0,
+    retry: 2,
+    refetchInterval: (q) =>
+      q.state.data && (q.state.data.status === 'done' || q.state.data.status === 'failed')
+        ? false
+        : JOB_POLL_MS,
+  });
 }
 
 /** What "print the contents" of a place or container would print, read from the server. */

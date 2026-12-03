@@ -329,7 +329,11 @@ export function CompartmentsSection({ place, canEdit, labels }: CompartmentsProp
                 size="small"
                 variant="ghost"
                 to="/labels"
-                search={{ loc: place.locationId, places: ordered.map((c) => c.id).join(',') }}
+                // The unit's own label first, as the print sheet has it, then its compartments in order.
+                search={{
+                  loc: place.locationId,
+                  places: [place.id, ...ordered.map((c) => c.id)].join(','),
+                }}
               >
                 <Trans>Print their labels</Trans>
               </LinkButton>

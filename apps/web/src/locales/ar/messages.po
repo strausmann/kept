@@ -30755,3 +30755,31 @@ msgstr "أي ملصقات"
 #: src/components/label-webhook/print-many-dialog.tsx
 msgid "With the label of {unit}"
 msgstr "مع ملصق {unit}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Has no label code yet. A test doesn't give it one: print it for real first."
+msgstr "ليس له رمز ملصق بعد. الاختبار لا يمنحه رمزًا: اطبعه فعليًا أولًا."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Labels sent"
+msgstr "الملصقات المُرسَلة"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Starting…"
+msgstr "جارٍ البدء…"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "You can close this. The labels keep going out."
+msgstr "يمكنك إغلاق هذا. تستمر الملصقات في الخروج."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{PRINT_JOB_MAX, plural, one {A print takes at most # label at once. Choose fewer.} other {A print takes at most # labels at once. Choose fewer.}}"
+msgstr "{PRINT_JOB_MAX, plural, zero {لا تقبل الطباعة الواحدة ملصقات} one {تقبل الطباعة الواحدة ملصقًا واحدًا على الأكثر في المرة. اختر أقل.} two {تقبل الطباعة الواحدة ملصقين على الأكثر في المرة. اختر أقل.} few {تقبل الطباعة الواحدة # ملصقات على الأكثر في المرة. اختر أقل.} many {تقبل الطباعة الواحدة # ملصقًا على الأكثر في المرة. اختر أقل.} other {تقبل الطباعة الواحدة # ملصق على الأكثر في المرة. اختر أقل.}}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{sentText} of {sumText} sent"
+msgstr "أُرسل {sentText} من {sumText}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{sentText} of {sumText} sent as a test"
+msgstr "أُرسل {sentText} من {sumText} كاختبار"

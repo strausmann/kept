@@ -56,38 +56,73 @@ export type PrintResult = { ok: true; status: number; auditRecorded?: false };
 export type PrintFailureDetails = { reason: LabelWebhookReason; status?: number };
 
 /**
- * POST …/label-webhook/print-many body: 1 to 100 targets, one request each to the receiver, the
- * same `copies` for all. `job` goes on an earlier call's job (a print of more than 100 labels is
- * several calls): the same `id`, the `offset` reached and the `total` of the whole job.
+ * What a print job prints: a source the server lists (the contents of a place or a box, or a
+ * piece of furniture's compartments in counting order, the furniture's own label first with
+ * `self`), or an explicit list.
  */
-export type PrintManyBody = {
-  targets: LabelTarget[];
-  copies?: number;
-  test?: boolean;
-  job?: { id: string; offset: number; total: number };
-};
+export type PrintSource =
+  | {
+      type: 'contents';
+      root: { kind: 'place' | 'container'; id: string };
+      which?: 'unprinted' | 'all';
+      depth?: 'direct' | 'all';
+      self?: boolean;
+    }
+  | { type: 'compartments'; placeId: string; self?: boolean };
 
 /**
- * What became of one target: `sent` (the receiver took it), `rejected` (it answered with an HTTP
- * error: `receiverStatus`, and `error` = `http_<status>`), `failed` (not sent: `error` says why,
- * `not_found`, `label_code_pending`, `timeout`, `network`, …) or `skipped` (not tried: an earlier
- * one could not be sent at all).
+ * POST …/label-webhook/print-many: a print job, `targets` (1 to 500, in order) or a `source`,
+ * the same `copies` for all. The server checks every target at once and queues the job.
  */
-export type PrintManyStatus = 'sent' | 'rejected' | 'failed' | 'skipped';
+export type PrintManyBody = { copies?: number; test?: boolean } & (
+  | { targets: LabelTarget[]; source?: never }
+  | { source: PrintSource; targets?: never }
+);
 
-export type PrintManyResult = {
+/** Most labels one job takes. */
+export const PRINT_JOB_MAX = 500;
+
+/**
+ * What became of one target. `sent`: the receiver took it. `rejected`: it answered with an HTTP
+ * error (`receiverStatus`, `error` = `http_<status>`). `failed`: not sent (`error`: `not_found`,
+ * `label_code_pending`, `timeout`, `network`, …). `skipped`: not sent and not tried (`error`
+ * `needs_label_code` for a place with no code in a test; none for what came after a label that
+ * could not be sent). `pending` and `sending`: the job has not got to it. `index` is its number in
+ * the job among the targets that can be sent; none for the others.
+ */
+export type PrintJobTarget = {
   kind: 'thing' | 'place';
   id: string;
-  status: PrintManyStatus;
+  status: 'pending' | 'sending' | 'sent' | 'rejected' | 'failed' | 'skipped';
+  index: number | null;
   receiverStatus?: number;
   error?: string;
+  /** The short code the label went out with (a place may have been given it just now). */
+  shortCode?: string;
 };
 
-/** The 200 of print-many, whatever became of the targets. */
-export type PrintManyAnswer = {
-  job: { id: string; total: number };
-  results: PrintManyResult[];
-  auditRecorded?: false;
+/** The 202 of print-many: the job, how many labels it sends, and what could not be sent at all. */
+export type PrintJobCreated = {
+  printJobId: string;
+  total: number;
+  notSendable: PrintJobTarget[];
+};
+
+/** GET …/label-webhook/print-jobs/:jobId. */
+export type PrintJob = {
+  id: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  test: boolean;
+  copies: number;
+  /** The labels the job sends, and how many of them are dealt with. */
+  total: number;
+  processed: number;
+  /** Every target, in the order asked. */
+  results: PrintJobTarget[];
+  /** Why the whole job failed (`webhook_unusable`). */
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
 };
 
 /** GET …/label-webhook/targets: the root, and what of its contents to list. */

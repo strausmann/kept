@@ -2,8 +2,9 @@
  * Printing several labels to the webhook (kept#624): with a webhook set up, the places that print
  * more than one label ask it first. A selection in a list ("Print labels"), a piece of furniture
  * and its compartments ("Print their labels"), and the contents of a place or a box ("Label
- * everything here") open one sheet that says how many labels, sends them one request each as one
- * job, and when some were not taken says which and sends exactly those again. Nothing changes
+ * everything here") open one sheet that says how many labels, queues them as one print job on the
+ * server (which sends them one after another), shows how far it is, and when some were not taken
+ * says which and sends exactly those again. Nothing changes
  * without a webhook; "Print in browser instead" hands the same list to the batch builder.
  */
 import { cellsOf } from '@kept/shared';
@@ -11,11 +12,15 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StoredPlace } from '@/api/inventory/mock/db';
 import { INV_IDS } from '@/api/inventory/mock/fixtures';
+import { inventoryPaths } from '@/api/inventory/paths';
 import {
   failLabelTargets,
+  holdLabelJobs,
   labelJobs,
+  labelPrintJobIds,
   labelsSent,
   seedLabelWebhook,
+  workLabelJob,
 } from '@/api/label-webhook/mock';
 import { labelWebhookPaths } from '@/api/label-webhook/paths';
 import { IDS, type MockState, ownerScenario } from '@/api/mock/fixtures';
@@ -288,6 +293,41 @@ describe('a piece of furniture and its compartments', () => {
     });
   });
 
+  it('compartments_are_counted_in_order_even_when_the_server_lists_them_unsorted', async () => {
+    const { state, id, cell } = withShelf();
+    const { user, mock } = await renderApp(`/p/${id}`, {
+      state,
+      setup: (m) => {
+        // The server's list of compartments is not promised to come in counting order.
+        const base = m.fetch;
+        m.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const res = await base(input, init);
+          if (String(input) !== inventoryPaths.place(id)) return res;
+          const body = (await res.json()) as {
+            furniture: { compartments: { id: string; n: number }[] };
+          };
+          body.furniture.compartments = [...body.furniture.compartments].sort(
+            (a, b) => ((a.n * 5) % 8) - ((b.n * 5) % 8),
+          );
+          return new Response(JSON.stringify(body), {
+            status: res.status,
+            headers: { 'content-type': 'application/json' },
+          });
+        }) as typeof fetch;
+      },
+    });
+    await findHeading('Cube shelf 01');
+    await user.click(await screen.findByRole('button', { name: 'Print their labels' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Print their labels' });
+    await user.click(within(dialog).getByRole('button', { name: 'Print' }));
+    await screen.findByText('9 labels sent to the printer');
+    const sent = (mock.lastCall('POST', MANY)?.body as { targets: { id: string }[] }).targets;
+    expect(sent.map((x) => x.id)).toEqual([
+      id,
+      ...Array.from({ length: 8 }, (_, i) => cell(i + 1)),
+    ]);
+  });
+
   it('furniture_switch_off_prints_only_compartments', async () => {
     const { state, id, cell } = withShelf();
     const { user, mock } = await renderApp(`/p/${id}`, { state });
@@ -320,7 +360,7 @@ describe('a piece of furniture and its compartments', () => {
     });
   });
 
-  it('without a webhook "Print their labels" stays a link to the builder, compartments only', async () => {
+  it('without a webhook "Print their labels" is a link to the builder: the furniture first, then its compartments', async () => {
     const { state, id, cell } = withShelf();
     const plain = ownerScenario();
     plain.inventory = state.inventory;
@@ -329,9 +369,10 @@ describe('a piece of furniture and its compartments', () => {
     const link = await screen.findByRole('link', { name: 'Print their labels' });
     await user.click(link);
     await waitFor(() => expect(pathOf(router)).toBe('/labels'));
-    expect(String(router.state.location.search.places).split(',')).toEqual(
-      Array.from({ length: 8 }, (_, i) => cell(i + 1)),
-    );
+    expect(String(router.state.location.search.places).split(',')).toEqual([
+      id,
+      ...Array.from({ length: 8 }, (_, i) => cell(i + 1)),
+    ]);
   });
 });
 
@@ -355,51 +396,63 @@ describe('the contents of a place or a box', () => {
     return Object.fromEntries(new URLSearchParams(call?.search ?? ''));
   };
 
-  it('lists what lies right there and was never printed, and says how many before it sends', async () => {
+  it('contents_default_matches_label_everything_here_today: everything inside, never printed', async () => {
     const state = unprinted();
     const { user, mock } = await renderApp(`/p/${P.deskDrawer}`, { state });
     const dialog = await open(user);
-    // The defaults: not printed yet, only what lies here, without the drawer's own.
-    expect(await within(dialog).findByText('1 label')).toBeInTheDocument();
+    // The defaults are what "Label everything here" has always printed: the whole tree, what was
+    // never printed, without the drawer's own label.
+    expect(await within(dialog).findByText('2 labels')).toBeInTheDocument();
     expect(lastQuery(mock)).toEqual({
       place: P.deskDrawer,
       which: 'unprinted',
-      depth: 'direct',
+      depth: 'all',
       self: '0',
     });
+    expect(within(dialog).getByRole('radio', { name: 'Everything inside' })).toBeChecked();
     await user.click(within(dialog).getByRole('button', { name: 'Print' }));
-    expect(await screen.findByText('1 label sent to the printer')).toBeInTheDocument();
+    expect(await screen.findByText('2 labels sent to the printer')).toBeInTheDocument();
+    // The server lists what it prints: the request names the source, not the labels.
     expect(mock.lastCall('POST', MANY)?.body).toEqual({
-      targets: [{ kind: 'thing', id: T.cableBox }],
+      source: {
+        type: 'contents',
+        root: { kind: 'place', id: P.deskDrawer },
+        which: 'unprinted',
+        depth: 'all',
+        self: false,
+      },
       copies: 1,
     });
+    expect(labelsSent(state).map((x) => x.body.target.id)).toEqual([T.cableBox, T.hdmiCable]);
   });
 
-  it('"Everything inside" and the drawer\'s own label change the list, as the server lists it', async () => {
+  it('"Only what lies here" and the drawer\'s own label change the list, as the server lists it', async () => {
     const state = unprinted();
     const { user, mock } = await renderApp(`/p/${P.deskDrawer}`, { state });
     const dialog = await open(user);
-    await within(dialog).findByText('1 label');
-    await user.click(within(dialog).getByRole('radio', { name: 'Everything inside' }));
-    expect(await within(dialog).findByText('2 labels')).toBeInTheDocument();
-    expect(lastQuery(mock)).toMatchObject({ depth: 'all' });
+    await within(dialog).findByText('2 labels');
+    await user.click(within(dialog).getByRole('radio', { name: 'Only what lies here' }));
+    expect(await within(dialog).findByText('1 label')).toBeInTheDocument();
+    expect(lastQuery(mock)).toMatchObject({ depth: 'direct' });
     await user.click(
       within(dialog).getByRole('switch', { name: /^With the label of .*Desk drawer/ }),
     );
+    expect(await within(dialog).findByText('2 labels')).toBeInTheDocument();
+    expect(lastQuery(mock)).toMatchObject({ depth: 'direct', self: '1' });
+    await user.click(within(dialog).getByRole('radio', { name: 'Everything inside' }));
     expect(await within(dialog).findByText('3 labels')).toBeInTheDocument();
-    expect(lastQuery(mock)).toMatchObject({ depth: 'all', self: '1' });
     await user.click(within(dialog).getByRole('radio', { name: 'All' }));
-    await waitFor(() => expect(lastQuery(mock)).toMatchObject({ which: 'all' }));
+    await waitFor(() => expect(lastQuery(mock)).toMatchObject({ which: 'all', depth: 'all' }));
     await user.click(within(dialog).getByRole('button', { name: 'Print' }));
     await screen.findByText(/labels sent to the printer/);
+    expect(mock.lastCall('POST', MANY)?.body).toMatchObject({
+      source: { which: 'all', depth: 'all', self: true },
+    });
     // In the order a shelf is read: the drawer, its box, what is in the box.
-    expect(
-      (mock.lastCall('POST', MANY)?.body as { targets: { kind: string; id: string }[] } | undefined)
-        ?.targets,
-    ).toEqual([
-      { kind: 'place', id: P.deskDrawer },
-      { kind: 'thing', id: T.cableBox },
-      { kind: 'thing', id: T.hdmiCable },
+    expect(labelsSent(state).map((x) => x.body.target.id)).toEqual([
+      P.deskDrawer,
+      T.cableBox,
+      T.hdmiCable,
     ]);
   });
 
@@ -413,7 +466,7 @@ describe('the contents of a place or a box', () => {
     expect(lastQuery(mock)).toEqual({
       container: T.cableBox,
       which: 'unprinted',
-      depth: 'direct',
+      depth: 'all',
       self: '0',
     });
     await user.click(
@@ -442,42 +495,64 @@ describe('the contents of a place or a box', () => {
     });
   });
 
-  it('a list of more than 100 goes in calls of 100 under one job, and says so once', async () => {
-    const state = withWebhook();
-    const big = Array.from({ length: 130 }, (_, i) => ({
-      kind: 'thing' as const,
-      id: `01970000-0000-7000-8000-${String(i).padStart(12, '0')}`,
-      name: `Item ${i}`,
-      shortCode: `X${String(i).padStart(5, '0')}`,
-    }));
-    const bodies: { targets: unknown[]; job?: { id: string; offset: number; total: number } }[] =
-      [];
-    const { user } = await renderApp(`/p/${P.deskDrawer}`, {
-      state,
-      setup: (mock) => {
-        mock.on('GET', TARGETS, () => ({ targets: big, pending: 0, more: 0 }));
-        mock.on('POST', MANY, ({ body }) => {
-          const b = body as (typeof bodies)[number];
-          bodies.push(b);
-          return {
-            job: { id: b.job?.id ?? 'x', total: b.job?.total ?? b.targets.length },
-            results: (b.targets as { kind: 'thing'; id: string }[]).map((t) => ({
-              ...t,
-              status: 'sent',
-              receiverStatus: 200,
-            })),
-          };
-        });
-      },
-    });
+  it('shows how far the job is while it runs, then thanks once it is done', async () => {
+    const state = unprinted();
+    holdLabelJobs(state, true);
+    const { user, mock } = await renderApp(`/p/${P.deskDrawer}`, { state });
     const dialog = await open(user);
-    expect(await within(dialog).findByText('130 labels')).toBeInTheDocument();
+    await within(dialog).findByText('2 labels');
     await user.click(within(dialog).getByRole('button', { name: 'Print' }));
-    expect(await screen.findByText('130 labels sent to the printer')).toBeInTheDocument();
-    expect(bodies.map((b) => b.targets.length)).toEqual([100, 30]);
-    expect(bodies[0]?.job).toMatchObject({ offset: 0, total: 130 });
-    expect(bodies[1]?.job).toMatchObject({ offset: 100, total: 130 });
-    expect(bodies[1]?.job?.id).toBe(bodies[0]?.job?.id);
+    // Queued: nothing is sent yet, and the sheet says where it is.
+    const progress = await within(dialog).findByTestId('print-progress');
+    expect(progress).toHaveTextContent('0 of 2 sent');
+    expect(labelsSent(state)).toHaveLength(0);
+    const id = labelPrintJobIds(state)[0] as string;
+    workLabelJob(state, id, 1);
+    await waitFor(() => expect(progress).toHaveTextContent('1 of 2 sent'), { timeout: 4000 });
+    expect(screen.queryByText(/labels sent to the printer/)).toBeNull();
+    workLabelJob(state, id);
+    expect(
+      await screen.findByText('2 labels sent to the printer', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    // One request made the job; the rest was polling.
+    expect(mock.calls.filter((c) => c.method === 'POST' && c.path === MANY)).toHaveLength(1);
+  });
+
+  it('a job that finishes with some labels not taken says which, and a new job sends exactly those', async () => {
+    const state = unprinted();
+    failLabelTargets(state, [T.hdmiCable], 'http_500');
+    const { user, mock } = await renderApp(`/p/${P.deskDrawer}`, { state });
+    const dialog = await open(user);
+    await within(dialog).findByText('2 labels');
+    await user.click(within(dialog).getByRole('button', { name: 'Print' }));
+    const result = await within(dialog).findByTestId('print-result');
+    expect(within(result).getByText('1 of 2 printed')).toBeInTheDocument();
+    expect(result).toHaveTextContent('The receiver answered 500 and refused the label.');
+    failLabelTargets(state, [T.hdmiCable], null);
+    await user.click(within(dialog).getByRole('button', { name: 'Send the unprinted again' }));
+    expect(await screen.findByText('1 label sent to the printer')).toBeInTheDocument();
+    const posts = mock.calls.filter((c) => c.method === 'POST' && c.path === MANY);
+    expect(posts).toHaveLength(2);
+    expect(posts[1]?.body).toMatchObject({ targets: [{ kind: 'thing', id: T.hdmiCable }] });
+  });
+
+  it('a test of a place without a code says it needs one, and gives it none', async () => {
+    const state = unprinted();
+    const drawer = state.inventory.places.find((x) => x.id === P.deskDrawer) as StoredPlace;
+    drawer.shortCode = null;
+    const { user } = await renderApp(`/p/${P.deskDrawer}`, { state });
+    const dialog = await open(user);
+    await within(dialog).findByText('2 labels');
+    await user.click(
+      within(dialog).getByRole('switch', { name: /^With the label of .*Desk drawer/ }),
+    );
+    await within(dialog).findByText('3 labels');
+    await user.click(within(dialog).getByRole('switch', { name: 'Send as test' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Print' }));
+    const result = await within(dialog).findByTestId('print-result');
+    expect(within(result).getByText('2 of 3 sent as a test')).toBeInTheDocument();
+    expect(result).toHaveTextContent('Has no label code yet.');
+    expect(drawer.shortCode).toBeNull();
   });
 });
 
