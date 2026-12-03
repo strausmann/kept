@@ -11,6 +11,10 @@
  * 4. "Print in browser instead" opens the batch builder for the same thing.
  * 5. Phone only: on a screen 320 px high (as with the keyboard up), the copies field and the Print
  *    button are inside the visible screen.
+ * 6. Several labels (one request each, as one job): a piece of furniture with four compartments
+ *    sends five requests, the furniture first; three selected things send three; when the receiver
+ *    refuses one the sheet says "2 of 3 printed" and sending the unprinted again sends exactly one.
+ * 7. "Send as test" marks the request as a test and marks nothing printed.
  *
  *   KEPT_E2E_INSTANCES=labelWebhook pnpm --filter @kept/web exec playwright test label-webhook.spec.ts
  *
@@ -40,20 +44,26 @@ type Received = { raw: string; headers: http.IncomingHttpHeaders };
 function receiver() {
   const got: Received[] = [];
   let status = 200;
+  /** When set, the status of the nth request of the test (from 1) instead of `status`. */
+  let statusFor: ((n: number) => number) | null = null;
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       got.push({ raw: Buffer.concat(chunks).toString('utf8'), headers: req.headers });
-      res.statusCode = status;
+      res.statusCode = statusFor ? statusFor(got.length) : status;
       res.setHeader('content-type', 'text/plain');
-      res.end(status === 200 ? 'ok' : 'receiver-private-failure-text');
+      res.end(res.statusCode === 200 ? 'ok' : 'receiver-private-failure-text');
     });
   });
   return {
     got,
     answer: (code: number) => {
       status = code;
+      statusFor = null;
+    },
+    answerEach: (fn: (n: number) => number) => {
+      statusFor = fn;
     },
     start: () =>
       new Promise<number>((resolve) =>
@@ -346,5 +356,154 @@ test('with the screen as short as one with the keyboard open, copies and Print s
   }
   await expect(dialog.getByRole('button', { name: /^More/ })).toBeVisible();
   await shot(page, 'short');
+  await context.close();
+});
+
+// ---------------------------------------------------------------------------------------------
+// Several labels.
+
+/** What the receiver got, parsed. */
+const bodies = () => rx.got.map((g) => JSON.parse(g.raw) as Record<string, any>);
+
+test('furniture with four compartments: five requests, the furniture first, as one job', async ({
+  browser,
+}) => {
+  const { context, page } = await person(browser);
+  const tag = `${test.info().project.name} ${Date.now() % 100000}`;
+  const made = (await send(page, 'POST', `/api/v1/locations/${loc}/places/from-template`, {
+    parentId: place.id,
+    template: { builtin: 'cube_2x2' },
+    name: `Cube shelf ${tag}`,
+    orientation: 'upright',
+    code: `E2${Date.now() % 100}`,
+  })) as { place: { id: string }; compartments: { id: string; n: number }[] };
+  const furniture = made.place.id;
+  const counted = [...made.compartments].sort((a, b) => a.n - b.n).map((c) => c.id);
+  expect(counted).toHaveLength(4);
+
+  await page.goto(`/p/${furniture}`);
+  await expect(page.getByRole('heading', { name: `Cube shelf ${tag}` }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Print their labels' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Print their labels' });
+  await expect(dialog.getByText('5 labels')).toBeVisible();
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))),
+  );
+  await shot(page, 'furniture');
+  await dialog.getByRole('button', { name: 'Print', exact: true }).click();
+  await expect(page.getByText('5 labels sent to the printer')).toBeVisible();
+
+  const sent = bodies();
+  expect(sent).toHaveLength(5);
+  expect(sent.map((b) => b.id)).toEqual([furniture, ...counted]); // the furniture, then as counted
+  expect(sent[0]?.details.compartment_of).toBeNull();
+  for (const b of sent.slice(1)) {
+    expect(b.details.compartment_of).toMatchObject({ name: `Cube shelf ${tag}` });
+  }
+  expect(sent.map((b) => [b.job.index, b.job.total])).toEqual([
+    [1, 5],
+    [2, 5],
+    [3, 5],
+    [4, 5],
+    [5, 5],
+  ]);
+  expect(new Set(sent.map((b) => b.job.id)).size).toBe(1);
+  expect(sent.every((b) => b.test === false)).toBe(true);
+  await context.close();
+});
+
+/** Three things in the place, by name, each with its code. */
+async function threeThings(page: Page) {
+  const tag = `${test.info().project.name} ${Date.now() % 100000}`;
+  const names = [`Bolts ${tag}`, `Nuts ${tag}`, `Washers ${tag}`];
+  const ids: string[] = [];
+  for (const name of names) {
+    const t = await send(page, 'POST', '/api/v1/things', {
+      locationId: loc,
+      placeId: place.id,
+      name,
+    });
+    ids.push(t.id as string);
+    await codeOf(page, 'things', t.id as string);
+  }
+  return { names, ids };
+}
+
+async function selectAndPrint(page: Page, names: string[]) {
+  await page.goto(`/p/${place.id}`);
+  await expect(page.getByRole('heading', { name: place.name }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  for (const name of names) await page.getByRole('checkbox', { name: `Select ${name}` }).check();
+  await page
+    .getByRole('toolbar', { name: 'Selection' })
+    .getByRole('button', { name: 'Print labels' })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Print labels' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+test('three selected things: three requests, one each', async ({ browser }) => {
+  const { context, page } = await person(browser);
+  const { names, ids } = await threeThings(page);
+  const dialog = await selectAndPrint(page, names);
+  await expect(dialog.getByText('3 labels')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Print', exact: true }).click();
+  await expect(page.getByText('3 labels sent to the printer')).toBeVisible();
+  const sent = bodies();
+  expect(sent).toHaveLength(3);
+  expect(new Set(sent.map((b) => b.id))).toEqual(new Set(ids));
+  expect(sent.every((b) => b.kind === 'thing' && b.job.total === 3)).toBe(true);
+  await context.close();
+});
+
+test('a receiver that refuses one of three: "2 of 3 printed", and sending again sends exactly one', async ({
+  browser,
+}) => {
+  const { context, page } = await person(browser);
+  const { names } = await threeThings(page);
+  const dialog = await selectAndPrint(page, names);
+  rx.answerEach((n) => (n === 2 ? 500 : 200));
+  await dialog.getByRole('button', { name: 'Print', exact: true }).click();
+  const result = dialog.getByTestId('print-result');
+  await expect(result.getByText('2 of 3 printed')).toBeVisible();
+  await expect(result).toContainText('answered 500');
+  await shot(page, 'two-of-three');
+  const shown = (await dialog.textContent()) ?? '';
+  expect(shown).not.toContain('127.0.0.1');
+  expect(shown).not.toContain('receiver-private-failure-text');
+  expect(rx.got).toHaveLength(3);
+  const refused = bodies()[1]?.id;
+
+  rx.answer(200);
+  await dialog.getByRole('button', { name: 'Send the unprinted again' }).click();
+  await expect(page.getByText('1 label sent to the printer')).toBeVisible();
+  expect(rx.got).toHaveLength(4);
+  expect(bodies()[3]?.id).toBe(refused);
+  // A new job of its own, one label long.
+  expect(bodies()[3]?.job).toMatchObject({ index: 1, total: 1 });
+  expect(bodies()[3]?.job.id).not.toBe(bodies()[0]?.job.id);
+  await context.close();
+});
+
+test('"Send as test": the request is marked as a test and nothing is marked printed', async ({
+  browser,
+}) => {
+  const { context, page } = await person(browser);
+  const { names, ids } = await threeThings(page);
+  const dialog = await selectAndPrint(page, names.slice(0, 2));
+  await dialog.getByText('Send as test', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Print', exact: true }).click();
+  await expect(page.getByText('2 test labels sent to the printer')).toBeVisible();
+  const sent = bodies();
+  expect(sent).toHaveLength(2);
+  expect(sent.every((b) => b.test === true)).toBe(true);
+  expect(rx.got.every((g) => g.headers['kept-test'] === 'true')).toBe(true);
+  for (const id of ids.slice(0, 2)) {
+    const t = (await (await page.request.get(`/api/v1/things/${id}`)).json()) as {
+      labelPrinted: boolean;
+    };
+    expect(t.labelPrinted).toBe(false);
+  }
   await context.close();
 });
