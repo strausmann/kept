@@ -11,7 +11,7 @@
  * 4. "Print in browser instead" opens the batch builder for the same thing.
  * 5. Phone only: on a screen 320 px high (as with the keyboard up), the copies field and the Print
  *    button are inside the visible screen.
- * 6. Several labels (one request each, as one job): a piece of furniture with four compartments
+ * 6. Several labels (a print job on the server, one request each): a piece of furniture with four compartments
  *    sends five requests, the furniture first; three selected things send three; when the receiver
  *    refuses one the sheet says "2 of 3 printed" and sending the unprinted again sends exactly one.
  * 7. "Send as test" marks the request as a test and marks nothing printed.
@@ -396,7 +396,7 @@ test('furniture with four compartments: five requests, the furniture first, as o
   );
   await shot(page, 'furniture');
   await dialog.getByRole('button', { name: 'Print', exact: true }).click();
-  await expect(page.getByText('5 labels sent to the printer')).toBeVisible();
+  await expect(page.getByText('5 labels sent to the printer')).toBeVisible({ timeout: JOB_DONE });
 
   const sent = bodies();
   expect(sent).toHaveLength(5);
@@ -416,6 +416,9 @@ test('furniture with four compartments: five requests, the furniture first, as o
   expect(sent.every((b) => b.test === false)).toBe(true);
   await context.close();
 });
+
+/** A print job is worked off behind the request: the sheet follows it, once a second. */
+const JOB_DONE = 30_000;
 
 /** Three things in the place, by name, each with its code. */
 async function threeThings(page: Page) {
@@ -454,7 +457,7 @@ test('three selected things: three requests, one each', async ({ browser }) => {
   const dialog = await selectAndPrint(page, names);
   await expect(dialog.getByText('3 labels')).toBeVisible();
   await dialog.getByRole('button', { name: 'Print', exact: true }).click();
-  await expect(page.getByText('3 labels sent to the printer')).toBeVisible();
+  await expect(page.getByText('3 labels sent to the printer')).toBeVisible({ timeout: JOB_DONE });
   const sent = bodies();
   expect(sent).toHaveLength(3);
   expect(new Set(sent.map((b) => b.id))).toEqual(new Set(ids));
@@ -471,7 +474,7 @@ test('a receiver that refuses one of three: "2 of 3 printed", and sending again 
   rx.answerEach((n) => (n === 2 ? 500 : 200));
   await dialog.getByRole('button', { name: 'Print', exact: true }).click();
   const result = dialog.getByTestId('print-result');
-  await expect(result.getByText('2 of 3 printed')).toBeVisible();
+  await expect(result.getByText('2 of 3 printed')).toBeVisible({ timeout: JOB_DONE });
   await expect(result).toContainText('answered 500');
   await shot(page, 'two-of-three');
   const shown = (await dialog.textContent()) ?? '';
@@ -482,7 +485,7 @@ test('a receiver that refuses one of three: "2 of 3 printed", and sending again 
 
   rx.answer(200);
   await dialog.getByRole('button', { name: 'Send the unprinted again' }).click();
-  await expect(page.getByText('1 label sent to the printer')).toBeVisible();
+  await expect(page.getByText('1 label sent to the printer')).toBeVisible({ timeout: JOB_DONE });
   expect(rx.got).toHaveLength(4);
   expect(bodies()[3]?.id).toBe(refused);
   // A new job of its own, one label long.
@@ -499,7 +502,9 @@ test('"Send as test": the request is marked as a test and nothing is marked prin
   const dialog = await selectAndPrint(page, names.slice(0, 2));
   await dialog.getByText('Send as test', { exact: true }).click();
   await dialog.getByRole('button', { name: 'Print', exact: true }).click();
-  await expect(page.getByText('2 test labels sent to the printer')).toBeVisible();
+  await expect(page.getByText('2 test labels sent to the printer')).toBeVisible({
+    timeout: JOB_DONE,
+  });
   const sent = bodies();
   expect(sent).toHaveLength(2);
   expect(sent.every((b) => b.test === true)).toBe(true);
