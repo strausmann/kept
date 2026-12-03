@@ -5,7 +5,7 @@ description: "Ein Etikett an einen eigenen Druckdienst schicken statt im Browser
 
 Ein **Etiketten-Webhook** sorgt dafür, dass **Drucken** bei einem Etikett dieses Etikett an eine Adresse sendet, die du betreibst, etwa eine Druckbrücke, einen kleinen Dienst vor einem Drucker oder eine Automatisierung in n8n. Kept spricht nicht selbst mit dem Drucker und erstellt das Etikett auch nicht selbst: Es sendet die Daten des Etiketts, und dein Empfänger bestimmt Layout und Drucker.
 
-Ein Standort hat höchstens einen. Sobald er einen hat, öffnet **Drucken** bei einem Etikett nicht mehr den Druckdialog des Browsers: Es fragt nach der Anzahl der Kopien und sendet das Etikett an den Webhook. **Stattdessen im Browser drucken** im selben Dialog bietet weiterhin den alten Weg. Ohne Etiketten-Webhook ändert sich nichts.
+Ein Standort hat höchstens einen. Sobald er einen hat, öffnet **Drucken** bei einem Etikett nicht mehr den Druckdialog des Browsers: Es fragt nach der Anzahl der Kopien und sendet das Etikett an den Webhook. **Stattdessen im Browser drucken** im selben Dialog bietet weiterhin den alten Weg. Ohne Etiketten-Webhook ändert sich nichts. Auch die Stellen, an denen mehrere Etiketten auf einmal gedruckt werden, nutzen ihn (Abschnitt „Mehrere Etiketten drucken“).
 
 Optional: nur, wenn Etiketten von etwas anderem als dem Browser gedruckt werden sollen.
 
@@ -20,7 +20,7 @@ Das geht für Eigentümer und Admins des Standorts: **Standorteinstellungen → 
 | **Geheimnis** | Optional. Wird im Header oben gesendet und zum Signieren jeder Anfrage verwendet. Druckbare Zeichen, höchstens 512; Leerzeichen nur in der Mitte, keines am Anfang oder Ende. Bei einem `Authorization`-Header gib den ganzen Wert ein, etwa `Bearer abc123`. |
 | **Parameter** | Optional. Bis zu 20 Name-Wert-Paare, die mit jeder Anfrage als `params` gesendet werden: ein Druckername, eine Etikettengröße, alles, was dein Empfänger braucht. Namen bestehen aus Buchstaben, Ziffern und `_ . -`; ein Wert hat bis zu 200 Zeichen. |
 
-**Webhook testen** sendet ein Beispieletikett an die gespeicherte Adresse und zeigt den Status, mit dem der Empfänger geantwortet hat. Das Beispiel ist eine echte `label.print`-Anfrage mit erfundenen Daten (eine „Cordless drill“ in „Home“): Der Empfänger kann sie nicht von einem echten Druck unterscheiden und druckt deshalb möglicherweise wirklich ein Etikett. Bis zu sechs Tests pro Minute.
+**Webhook testen** sendet ein Beispieletikett an die gespeicherte Adresse und zeigt den Status, mit dem der Empfänger geantwortet hat. Das Beispiel ist eine echte `label.print`-Anfrage mit erfundenen Daten (eine „Cordless drill“ in „Home“). Es ist als Test markiert, mit `test: true` im Body und dem Header `Kept-Test: true`: Ein Empfänger, der die Markierung beachtet, simuliert nur, einer, der sie nicht beachtet, **druckt möglicherweise wirklich ein Etikett**. Bis zu sechs Tests pro Minute.
 
 ## Signatur und Authentifizierung sind optional
 
@@ -58,12 +58,14 @@ Ein POST pro Druck, als JSON. Ein Gegenstand und ein Behälter haben dieselbe Fo
 | `path` | Wo er ist: zuerst der Name des Standorts, dann die Orte und Behälter darüber |
 | `location` | `id` und `name` des Standorts |
 | `copies` | Wie viele gedruckt werden sollen, 1 bis 99 |
+| `job` | Der Druckauftrag, zu dem dieses Etikett gehört: `id`, `index` (ab 1) und `total`. Ein einzelner Druck ist 1 von 1. Siehe „Mehrere Etiketten drucken“ |
+| `test` | `true`, wenn die Person **Als Test senden** gewählt hat (und bei **Webhook testen**), `false` bei einem echten Druck. Ein Test trägt außerdem den Header `Kept-Test: true` |
 | `params` | Die Parameter, die du gesetzt hast, unverändert; `{}` wenn keine |
 | `sent_at` | Wann Kept es gesendet hat, ISO 8601 in UTC |
 | `quantity` | Nur bei Gegenständen und Behältern |
 | `details` | Siehe unten |
 
-`details` eines **Gegenstands** oder **Behälters**: `type`, `brand`, `model`, `serial` und `condition` (Text oder `null`), `lifecycle` (etwa `in_use`), `container` (`true` bei einem Behälter), `tags` (Namen) und `purchase`, das `null` ist oder nur `purchased_on` enthält (ein Datum oder `null`). Ein **Behälter** hat zusätzlich `contents`, die Anzahl der Gegenstände direkt darin. `details` eines **Ortes**: `place_kind`, `children` (seine direkten Unterorte) und `things` (Gegenstände, die direkt darin liegen).
+`details` eines **Gegenstands** oder **Behälters**: `type`, `brand`, `model`, `serial` und `condition` (Text oder `null`), `lifecycle` (etwa `in_use`), `container` (`true` bei einem Behälter), `tags` (Namen) und `purchase`, das `null` ist oder nur `purchased_on` enthält (ein Datum oder `null`). Ein **Behälter** hat zusätzlich `contents`, die Anzahl der Gegenstände direkt darin. `details` eines **Ortes**: `place_kind`, `children` (seine direkten Unterorte) und `things` (Gegenstände, die direkt darin liegen). `compartment_of` ist `null`, bei einem Fach eines Möbelstücks (ein Würfel eines Regals) enthält es `short_code` und `name` dieses Möbelstücks, damit ein Empfänger Möbelstück, Fächer und jeden anderen Ort unterscheiden kann.
 
 **Was nie gesendet wird:** Notizen, Preise, Belege und Dateien, Fotos und alles an einem Gegenstand, das hier nicht aufgeführt ist. Kept wählt Felder aus einer festen Liste aus; es leitet den Datensatz nicht weiter.
 
@@ -83,6 +85,8 @@ Ein Gegenstand:
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "quantity": 1,
   "copies": 1,
+  "job": { "id": "0190f3a2-5b7c-7d10-9e21-3c4d5e6f7a8c", "index": 1, "total": 1 },
+  "test": false,
   "details": {
     "type": "Power tool",
     "brand": "ExampleBrand",
@@ -115,6 +119,8 @@ Ein Behälter (eine Kiste, ein Schubladenelement) hat `"kind": "container"`, `"c
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "quantity": 1,
   "copies": 2,
+  "job": { "id": "0190f3a2-6c1d-7e22-8a33-4d5e6f7a8b9d", "index": 1, "total": 1 },
+  "test": false,
   "details": {
     "type": "Box",
     "brand": null,
@@ -147,7 +153,9 @@ Ein Ort:
   "path": ["Home", "Garage"],
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "copies": 1,
-  "details": { "place_kind": "shelf", "children": 0, "things": 14 },
+  "job": { "id": "0190f3a2-7d2e-7f33-9b44-5e6f7a8b9c0e", "index": 1, "total": 1 },
+  "test": false,
+  "details": { "place_kind": "shelf", "compartment_of": null, "children": 0, "things": 14 },
   "params": {},
   "sent_at": "2026-12-02T09:32:05.000Z"
 }
@@ -160,10 +168,30 @@ Ein Ort:
 - **Dein Empfänger antwortet mit 2xx.** Das Etikett gilt als gedruckt, genauso wie bei **Gut gedruckt?** für einen Bogen: Das erste Mal bleibt erhalten.
 - **Alles andere.** Eine Ablehnung, eine Weiterleitung (Kept folgt keinen Weiterleitungen), keine Antwort innerhalb von 10 Sekunden oder eine Adresse, die nicht erreichbar ist, erscheint als „Der Drucker hat das Etikett nicht angenommen“, mit dem Status, den dein Empfänger geantwortet hat, sofern es einen gab. Kept zeigt nie, was der Empfänger zurückgeschrieben hat. Das Etikett bleibt ungedruckt.
 - **Keine automatische Wiederholung.** Kept sendet einmal pro Klick. Ein fehlgeschlagener Druck wird nicht in eine Warteschlange gestellt; wähle **Erneut versuchen**.
-- **Grenzen.** Höchstens 30 Drucke pro Minute und Standort.
+- **Als Test senden.** Der Schalter im Druckblatt sendet genau dasselbe Etikett, als Test markiert (`test: true`, `Kept-Test: true`). Nichts wird als gedruckt markiert, und der Aktivitätsverlauf sagt, dass es ein Test war. Es zählt wie ein Druck zur Grenze.
+- **Grenzen.** Höchstens 300 Etiketten pro Minute und Standort; jedes Etikett zählt eins, zehn zu drucken sind also zehn.
 - **Ein Etikett ohne Kurz-ID** (eine, die noch erzeugt wird) lässt sich nicht senden. Versuche es gleich noch einmal.
 
 Jeder Druck sowie Einrichten, Ändern und Entfernen des Webhooks stehen im Aktivitätsverlauf: was gedruckt wurde, wie viele Kopien und ob es durchging, nie die Adresse, ein Parameter oder das Geheimnis.
+
+## Mehrere Etiketten drucken
+
+Mit einem Etiketten-Webhook senden auch die Stellen, an denen mehr als ein Etikett gedruckt wird, an ihn:
+
+- **Etiketten drucken** bei einer Auswahl in einer Liste, auch bei einem einzelnen Gegenstand.
+- **Ihre Etiketten drucken** bei den Fächern eines Möbelstücks. Das Etikett des Möbelstücks kommt zuerst, ein Schalter lässt es weg.
+- **Alles hier etikettieren** bei einem Ort oder einer Kiste: Wähle, **welche** Etiketten (noch nicht gedruckte oder alle), **wie weit** (nur, was direkt dort liegt, oder alles darin, auch Orte) und ob das Etikett des Ortes oder der Kiste selbst zuerst kommt.
+
+Das Blatt nennt die Anzahl der Etiketten, bevor es sendet, und nimmt die Kopien (1 bis 99, für jedes Etikett) sowie **Als Test senden**. Kept sendet dann **eine Anfrage pro Etikett**, nacheinander, in der angezeigten Reihenfolge: Jede ist genau das, was ein einzelner Druck dieses Etiketts sendet, plus ihr `job`. Alle Anfragen eines Drucks teilen die `id` des Auftrags; `index` zählt ab 1, `total` ist die Zahl der Etiketten des Auftrags. Ein Empfänger, der einen Bogen füllt, kann die Etiketten eines Auftrags sammeln. Ein Druck von mehr als 100 Etiketten geht in mehreren Aufrufen desselben Auftrags.
+
+Welcher Drucker welches Etikett nimmt, entscheidet dein Empfänger anhand der Nutzdaten: `kind` (Behälter, Gegenstand, Ort), `details.place_kind` und `details.compartment_of` (ein Regal, seine Fächer) oder alles in `params`. Kept hat einen Webhook pro Standort, nicht einen pro Drucker.
+
+- **Ein Etikett, das der Empfänger ablehnt** (ein HTTP-Fehler), hält die anderen nicht auf.
+- **Ein Etikett, das gar nicht gesendet werden kann** (keine Verbindung, keine rechtzeitige Antwort, eine private Adresse), stoppt den Rest: Er wird nicht versucht, weil er dasselbe erleben würde.
+- Ein Etikett, das die Person nicht sehen darf oder das noch keine Kurz-ID hat, wird nicht gesendet; die anderen schon.
+- Jedes Etikett, das der Empfänger angenommen hat, wird als gedruckt markiert (nicht bei einem Test) und protokolliert, eine Verlaufszeile je Etikett.
+
+Wurden einige Etiketten nicht angenommen, bleibt das Blatt offen und sagt „7 von 10 gedruckt“, mit den nicht gedruckten und warum. **Nicht gedruckte erneut senden** sendet genau diese, als neuen Druck. **Stattdessen im Browser drucken** öffnet den Stapel-Editor mit derselben Liste; er druckt pro Stapel eine Art, deshalb gehen die Inhalte eines Ortes dorthin als seine Gegenstände.
 
 ## Drucken über die API
 
@@ -178,7 +206,7 @@ Content-Type: application/json
 { "target": { "kind": "thing", "id": "<thing id>" }, "copies": 2 }
 ```
 
-`kind` ist `thing` (ein Behälter ist ein Gegenstand) oder `place`; `copies` ist optional, 1 bis 99, und beträgt standardmäßig 1. Die Antwort lautet `{"ok": true, "status": 200}`, wobei `status` das ist, was dein Empfänger geantwortet hat. Ging das Etikett hinaus, aber Kept konnte seine Verlaufszeile nicht schreiben, enthält die Antwort zusätzlich `"auditRecorded": false`; das Etikett wurde gesendet, und eine Wiederholung mit demselben Key sendet erneut, mit derselben `Kept-Delivery`.
+`kind` ist `thing` (ein Behälter ist ein Gegenstand) oder `place`; `copies` ist optional, 1 bis 99, und beträgt standardmäßig 1; `test: true` sendet es als Test (nichts wird als gedruckt markiert). Die Antwort lautet `{"ok": true, "status": 200}`, wobei `status` das ist, was dein Empfänger geantwortet hat. Ging das Etikett hinaus, aber Kept konnte seine Verlaufszeile nicht schreiben, enthält die Antwort zusätzlich `"auditRecorded": false`; das Etikett wurde gesendet, und eine Wiederholung mit demselben Key sendet erneut, mit derselben `Kept-Delivery`.
 
 Sende einen `Idempotency-Key`: Eine Wiederholung derselben Anfrage mit demselben Key wird, sobald die erste beantwortet ist, aus der ersten beantwortet, mit `Idempotent-Replayed: true`, und sendet weder ein zweites Etikett noch schreibt sie eine zweite Verlaufszeile ([Idempotenz](/developers/api/#idempotency)). Eine Wiederholung, die ankommt, während die erste noch auf deinen Empfänger wartet, kann ein zweites Etikett senden; beide Sendungen tragen dieselbe `Kept-Delivery`, sodass ein Empfänger, der eine schon angenommene Zustellung verwirft, einmal druckt. Ohne Key druckt jeder Aufruf, jeder mit eigener `Kept-Delivery`.
 
@@ -188,10 +216,32 @@ Sende einen `Idempotency-Key`: Eine Wiederholung derselben Anfrage mit demselben
 | `404` | Der Standort hat keinen Etiketten-Webhook, oder der Gegenstand oder Ort ist keiner, den du sehen kannst |
 | `409 conflict` | Der gespeicherte Webhook ist nicht nutzbar: Er stimmt nicht mehr mit seiner verschlüsselten Kopie überein, oder dieser Server kann ihn nicht öffnen. Ein Inhaber oder Admin speichert ihn in der App erneut oder entfernt ihn |
 | `409 label_code_pending` | Das Etikett hat noch keine Kurz-ID |
-| `429` | Mehr als 30 Drucke pro Minute in diesem Standort |
+| `429` | Mehr als 300 Etiketten pro Minute in diesem Standort |
 | `502 webhook_failed` | Der Empfänger hat es nicht angenommen. `reason` ist `timeout`, `network`, `private_address`, `redirect_refused` oder `http_<status>` |
 
 Ein Token kann die Einstellungen des Webhooks weder lesen noch ändern: Das geschieht in der App, durch einen Eigentümer oder Admin.
+
+### Mehrere Etiketten in einem Aufruf
+
+```
+POST /api/v1/locations/<location id>/label-webhook/print-many
+Authorization: Bearer kpt_…
+Idempotency-Key: print-shelf-1
+Content-Type: application/json
+
+{ "targets": [ { "kind": "thing", "id": "<thing id>" }, { "kind": "place", "id": "<place id>" } ],
+  "copies": 1 }
+```
+
+Ein bis 100 Ziele, dieselben `copies` (und optional `test`) für alle. Bei einer längeren Liste mach mehrere Aufrufe und sende in jedem dasselbe `job`: `{"id": "<eine UUID von dir>", "offset": <schon gesendete Etiketten>, "total": <Etiketten im ganzen Auftrag>}`; ohne `job` ist der Aufruf ein eigener Auftrag. Die Antwort ist immer `200` mit einem Ergebnis je Ziel, in der Reihenfolge:
+
+```json
+{ "job": { "id": "…", "total": 2 },
+  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+```
+
+`status` ist `sent`, `rejected` (dein Empfänger antwortete mit einem HTTP-Fehler), `failed` (nicht gesendet: `error` ist `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` oder `redirect_refused`) oder `skipped` (nicht versucht, ein früheres Etikett konnte nicht gesendet werden). Ein Ort ohne Kurz-ID bekommt eine. Der `Idempotency-Key` gilt für den ganzen Aufruf, und die `Kept-Delivery` jedes Etiketts wird daraus abgeleitet. Ein Aufruf, der nicht in die Reste der 300 Etiketten der Minute passt, wird ganz mit `429` abgewiesen, bevor etwas gesendet wird. Ein Token kann nicht auflisten, was der Inhalt eines Ortes drucken würde: Das ist der App vorbehalten.
 
 ## Adressen in deinem eigenen Netzwerk
 

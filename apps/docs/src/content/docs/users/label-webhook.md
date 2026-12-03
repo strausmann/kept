@@ -10,7 +10,9 @@ decides the layout and the printer.
 
 A location has at most one. Once it has one, **Print** on a label no longer opens the browser's
 print dialog: it asks for the number of copies and sends the label to the webhook. **Print in browser
-instead** in the same dialog still gives you the old way. Without a label webhook, nothing changes.
+instead** in the same dialog still gives you the old way. The places that print several labels at once
+use it too: see [Printing several labels](#printing-several-labels). Without a label webhook,
+nothing changes.
 
 Optional: only if you want labels printed by something else than the browser.
 
@@ -27,8 +29,9 @@ An owner or admin of the location: **Location settings → Label webhook**, then
 
 **Test webhook** sends a sample label to the saved address and shows the status the receiver
 answered with. The sample is a real `label.print` request with invented data (a "Cordless drill" in
-"Home"): your receiver can't tell it from a print, so **it may really print a label**. Up to six
-tests a minute.
+"Home"). It is marked as a test, with `test: true` in the body and a `Kept-Test: true` header: a
+receiver that honours the mark simulates and prints nothing, one that doesn't **may really print a
+label**. Up to six tests a minute.
 
 ## Signing and authentication are optional
 
@@ -75,6 +78,8 @@ One POST per print, as JSON. A thing and a container have the same shape, a cont
 | `path` | Where it is: the location's name first, then the places and containers above it |
 | `location` | `id` and `name` of the location |
 | `copies` | How many to print, 1 to 99 |
+| `job` | The print job this label belongs to: `id`, `index` (from 1) and `total`. A single print is 1 of 1. See [Printing several labels](#printing-several-labels) |
+| `test` | `true` if the person chose **Send as test** (and for **Test webhook**), `false` for a real print. A test also carries the header `Kept-Test: true` |
 | `params` | The parameters you set, as they are; `{}` if none |
 | `sent_at` | When Kept sent it, ISO 8601 in UTC |
 | `quantity` | Things and containers only |
@@ -83,8 +88,10 @@ One POST per print, as JSON. A thing and a container have the same shape, a cont
 `details` of a **thing** or **container**: `type`, `brand`, `model`, `serial` and `condition` (text
 or `null`), `lifecycle` (such as `in_use`), `container` (`true` for a container), `tags` (names) and
 `purchase`, which is `null` or holds only `purchased_on` (a date, or `null`). A **container** also has
-`contents`, the number of things directly in it. `details` of a **place**: `place_kind`, `children`
-(its direct sub-places) and `things` (things lying directly in it).
+`contents`, the number of things directly in it. `details` of a **place**: `place_kind`, `compartment_of`, `children`
+(its direct sub-places) and `things` (things lying directly in it). `compartment_of` is `null`, or for a
+compartment of a piece of furniture (a cube of a shelf unit) holds `short_code` and `name` of that
+furniture, so a receiver can tell the furniture, its compartments and any other place apart.
 
 **What is never sent:** notes, prices, receipts and files, photos, and anything of a thing that
 isn't listed here. Kept picks fields from a fixed list; it doesn't forward the record.
@@ -105,6 +112,8 @@ A thing:
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "quantity": 1,
   "copies": 1,
+  "job": { "id": "0190f3a2-5b7c-7d10-9e21-3c4d5e6f7a8c", "index": 1, "total": 1 },
+  "test": false,
   "details": {
     "type": "Power tool",
     "brand": "ExampleBrand",
@@ -138,6 +147,8 @@ field in `details`:
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "quantity": 1,
   "copies": 2,
+  "job": { "id": "0190f3a2-6c1d-7e22-8a33-4d5e6f7a8b9d", "index": 1, "total": 1 },
+  "test": false,
   "details": {
     "type": "Box",
     "brand": null,
@@ -170,7 +181,9 @@ A place:
   "path": ["Home", "Garage"],
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "copies": 1,
-  "details": { "place_kind": "shelf", "children": 0, "things": 14 },
+  "job": { "id": "0190f3a2-7d2e-7f33-9b44-5e6f7a8b9c0e", "index": 1, "total": 1 },
+  "test": false,
+  "details": { "place_kind": "shelf", "compartment_of": null, "children": 0, "things": 14 },
   "params": {},
   "sent_at": "2026-12-02T09:32:05.000Z"
 }
@@ -190,12 +203,49 @@ Everyone who may print labels in the location can use it. It needs the **Labels*
   status your receiver answered when there was one. Kept never shows what the receiver wrote back.
   The label stays unprinted.
 - **No retry.** Kept sends once per click. A failed print isn't queued; press **Try again**.
-- **Limits.** At most 30 prints a minute per location.
+- **Send as test.** The switch in the print sheet sends the very same label, marked as a test (`test:
+  true`, `Kept-Test: true`). Nothing is marked as printed and the activity history says it was a test.
+  It counts against the limit like a print.
+- **Limits.** At most 300 labels a minute per location; every label counts one, so printing ten is
+  ten.
 - **A label with no short ID yet** (one still being made) can't be sent. Try again in a moment.
 
 Every print, and setting the webhook up, changing it and removing it, is in the activity history:
 what was printed, how many copies and whether it went, never the address, a parameter or the
 secret.
+
+## Printing several labels
+
+With a label webhook, the places that print more than one label send them to it too:
+
+- **Print labels** on a selection in a list, also when it is a single thing.
+- **Print their labels** on a piece of furniture's compartments. The furniture's own label comes
+  first, a switch leaves it out.
+- **Label everything here** on a place or a box: choose **which** labels (not printed yet, or all),
+  **how far** (only what lies right there, or everything inside, places too) and whether the place's
+  or box's own label comes first.
+
+The sheet says how many labels before it sends, and takes the copies (1 to 99, for every label) and
+**Send as test**. Kept then sends **one request per label**, one after another, in the order shown:
+each is exactly what a single print of that label sends, plus its `job`. All requests of one print
+share the job's `id`; `index` counts from 1 and `total` is the number of labels in the job. A receiver
+that fills a sheet can collect the labels of one job. A print of more than 100 labels goes in several
+calls of the same job.
+
+Which printer takes which label is for your receiver to decide, from the payload: `kind` (a
+container, a thing, a place), `details.place_kind` and `details.compartment_of` (a shelf, its
+compartments), or anything in `params`. Kept has one webhook per location, not one per printer.
+
+- **A label the receiver refuses** (an HTTP error) doesn't stop the others.
+- **A label that can't be sent at all** (no connection, no answer in time, a private address) stops
+  the rest: they are not tried, because they would meet the same.
+- A label the person may not see, or that has no short ID yet, is not sent; the others are.
+- Each label the receiver took is marked printed (not for a test) and audited, one history row each.
+
+When some labels were not taken, the sheet stays open and says "7 of 10 printed" with the ones that
+weren't and why. **Send the unprinted again** sends exactly those, as a new print. **Print in browser
+instead** opens the batch builder with the same list; it prints one kind a batch, so the contents of
+a place go there as its things.
 
 ## Print through the API
 
@@ -212,7 +262,7 @@ Content-Type: application/json
 ```
 
 `kind` is `thing` (a container is a thing) or `place`; `copies` is optional, 1 to 99, and defaults
-to 1. The answer is `{"ok": true, "status": 200}`, where `status` is what your receiver answered. If the label went out but Kept couldn't write its history row, the answer also has `"auditRecorded": false`; the label was sent, and a repeat with the same key sends again, with the same `Kept-Delivery`.
+to 1; `test: true` sends it as a test (nothing is marked printed). The answer is `{"ok": true, "status": 200}`, where `status` is what your receiver answered. If the label went out but Kept couldn't write its history row, the answer also has `"auditRecorded": false`; the label was sent, and a repeat with the same key sends again, with the same `Kept-Delivery`.
 
 Send an `Idempotency-Key`: a repeat of the same request with the same key, once the first has
 been answered, is answered from the first one, with `Idempotent-Replayed: true`, and neither sends
@@ -227,10 +277,41 @@ prints once. Without a key every call prints, each with its own `Kept-Delivery`.
 | `404` | The location has no label webhook, or the thing or place isn't one you can see |
 | `409 conflict` | The saved webhook can't be used: it no longer matches its sealed copy, or this server can't open it. An owner or admin saves it again in the app, or removes it |
 | `409 label_code_pending` | The label has no short ID yet |
-| `429` | More than 30 prints a minute in this location |
+| `429` | More than 300 labels a minute in this location |
 | `502 webhook_failed` | The receiver didn't take it. `reason` is `timeout`, `network`, `private_address`, `redirect_refused` or `http_<status>` |
 
 A token can't read or change the webhook's settings: that is done in the app, by an owner or admin.
+
+### Several labels in one call
+
+```
+POST /api/v1/locations/<location id>/label-webhook/print-many
+Authorization: Bearer kpt_…
+Idempotency-Key: print-shelf-1
+Content-Type: application/json
+
+{ "targets": [ { "kind": "thing", "id": "<thing id>" }, { "kind": "place", "id": "<place id>" } ],
+  "copies": 1 }
+```
+
+One to 100 targets, the same `copies` (and optionally `test`) for all. For a list longer than 100,
+make several calls and send the same `job` in each: `{"id": "<a uuid you make>", "offset": <labels
+already sent>, "total": <labels in the whole job>}`; without `job` the call is a job of its own. The
+answer is always `200` with a result for each target, in order:
+
+```json
+{ "job": { "id": "…", "total": 2 },
+  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+```
+
+`status` is `sent`, `rejected` (your receiver answered with an HTTP error), `failed` (not sent:
+`error` is `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` or
+`redirect_refused`) or `skipped` (not tried, an earlier label could not be sent). A place with no
+short ID yet is given one. The `Idempotency-Key` covers the whole call, and each label's
+`Kept-Delivery` is derived from it. A call that doesn't fit what is left of the minute's 300 labels
+is refused whole, `429`, before anything is sent. A token can't list what a place's contents would
+print: that is the app's.
 
 ## Addresses on your own network
 

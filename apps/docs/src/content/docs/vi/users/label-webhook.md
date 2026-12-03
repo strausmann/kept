@@ -5,7 +5,7 @@ description: "Gửi nhãn đến một dịch vụ in của riêng bạn thay v�
 
 Một **webhook nhãn** làm cho **In** trên một nhãn gửi nhãn đó đến một địa chỉ do bạn vận hành, chẳng hạn cầu nối in, một dịch vụ nhỏ đứng trước máy in hoặc một tự động hóa trong n8n. Kept không tự giao tiếp với máy in và không vẽ nhãn: nó gửi dữ liệu của nhãn, còn bộ nhận của bạn quyết định bố cục và máy in.
 
-Một địa điểm có tối đa một webhook. Khi đã có, **In** trên nhãn không còn mở hộp thoại in của trình duyệt: nó hỏi số bản sao và gửi nhãn đến webhook. **Thay vào đó, in trong trình duyệt** trong cùng hộp thoại vẫn cho cách cũ. Không có webhook nhãn thì mọi thứ không đổi.
+Một địa điểm có tối đa một webhook. Khi đã có, **In** trên nhãn không còn mở hộp thoại in của trình duyệt: nó hỏi số bản sao và gửi nhãn đến webhook. **Thay vào đó, in trong trình duyệt** trong cùng hộp thoại vẫn cho cách cũ. Không có webhook nhãn thì mọi thứ không đổi. Những nơi in nhiều nhãn cùng lúc cũng dùng nó (xem phần «In nhiều nhãn»).
 
 Tùy chọn: chỉ khi bạn muốn nhãn được in bởi thứ khác ngoài trình duyệt.
 
@@ -20,7 +20,7 @@ Chủ sở hữu hoặc quản trị viên của địa điểm: **Cài đặt �
 | **Mã bí mật** | Tùy chọn. Được gửi trong tiêu đề ở trên và dùng để ký mọi yêu cầu. Ký tự in được, tối đa 512; khoảng trắng chỉ ở giữa, không ở đầu hoặc cuối. Với tiêu đề `Authorization`, hãy nhập toàn bộ giá trị, ví dụ `Bearer abc123`. |
 | **Tham số** | Tùy chọn. Tối đa 20 cặp tên và giá trị, gửi kèm mỗi yêu cầu dưới dạng `params`: tên máy in, khổ nhãn, bất cứ thứ gì bộ nhận của bạn cần. Tên gồm chữ cái, chữ số và `_ . -`; một giá trị dài tối đa 200 ký tự. |
 
-**Kiểm tra webhook** gửi một nhãn mẫu đến địa chỉ đã lưu và hiển thị trạng thái mà bộ nhận phản hồi. Mẫu là một yêu cầu `label.print` thật với dữ liệu bịa («Cordless drill» trong «Home»): bộ nhận của bạn không phân biệt được nó với một lần in, nên **nó có thể in nhãn thật**. Tối đa sáu lần kiểm tra mỗi phút.
+**Kiểm tra webhook** gửi một nhãn mẫu đến địa chỉ đã lưu và hiển thị trạng thái mà bộ nhận phản hồi. Mẫu là một yêu cầu `label.print` thật với dữ liệu bịa («Cordless drill» trong «Home»). Nó được đánh dấu là thử, với `test: true` trong nội dung và tiêu đề `Kept-Test: true`: bên nhận tôn trọng dấu này sẽ chỉ mô phỏng, bên không tôn trọng **có thể in nhãn thật**. Tối đa sáu lần kiểm tra mỗi phút.
 
 ## Chữ ký và xác thực là tùy chọn
 
@@ -58,12 +58,14 @@ Một POST cho mỗi lần in, dạng JSON. Một đồ vật và một vật ch
 | `path` | Nó ở đâu: tên địa điểm trước, rồi các nơi và vật chứa phía trên nó |
 | `location` | `id` và `name` của địa điểm |
 | `copies` | In bao nhiêu bản, từ 1 đến 99 |
+| `job` | Lượt in mà nhãn này thuộc về: `id`, `index` (từ 1) và `total`. Một lần in đơn là 1 trên 1. Xem «In nhiều nhãn» |
+| `test` | `true` nếu người dùng chọn **Gửi thử** (và với **Thử webhook**), `false` với lần in thật. Một lần thử còn mang tiêu đề `Kept-Test: true` |
 | `params` | Các tham số bạn đã đặt, nguyên trạng; `{}` nếu không có |
 | `sent_at` | Lúc Kept gửi, ISO 8601 theo UTC |
 | `quantity` | Chỉ đồ vật và vật chứa |
 | `details` | Xem bên dưới |
 
-`details` của một **đồ vật** hoặc **vật chứa**: `type`, `brand`, `model`, `serial` và `condition` (văn bản hoặc `null`), `lifecycle` (như `in_use`), `container` (`true` với vật chứa), `tags` (tên) và `purchase`, là `null` hoặc chỉ chứa `purchased_on` (một ngày hoặc `null`). **Vật chứa** còn có `contents`, số đồ vật nằm trực tiếp trong nó. `details` của một **địa điểm**: `place_kind`, `children` (các nơi con trực tiếp) và `things` (đồ vật nằm trực tiếp ở đó).
+`details` của một **đồ vật** hoặc **vật chứa**: `type`, `brand`, `model`, `serial` và `condition` (văn bản hoặc `null`), `lifecycle` (như `in_use`), `container` (`true` với vật chứa), `tags` (tên) và `purchase`, là `null` hoặc chỉ chứa `purchased_on` (một ngày hoặc `null`). **Vật chứa** còn có `contents`, số đồ vật nằm trực tiếp trong nó. `details` của một **địa điểm**: `place_kind`, `children` (các nơi con trực tiếp) và `things` (đồ vật nằm trực tiếp ở đó). `compartment_of` là `null`, hoặc với một ngăn của một món đồ nội thất (một ô của kệ), chứa `short_code` và `name` của món nội thất đó, để bên nhận phân biệt được món nội thất, các ngăn của nó và mọi nơi khác.
 
 **Những gì không bao giờ được gửi:** ghi chú, giá, biên lai và tệp, ảnh, và bất cứ thứ gì của đồ vật không được liệt kê ở đây. Kept chọn các trường từ một danh sách cố định; nó không chuyển tiếp bản ghi.
 
@@ -83,6 +85,8 @@ Một đồ vật:
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "quantity": 1,
   "copies": 1,
+  "job": { "id": "0190f3a2-5b7c-7d10-9e21-3c4d5e6f7a8c", "index": 1, "total": 1 },
+  "test": false,
   "details": {
     "type": "Power tool",
     "brand": "ExampleBrand",
@@ -115,6 +119,8 @@ Một vật chứa (một hộp, một tủ ngăn kéo) có `"kind": "container"
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "quantity": 1,
   "copies": 2,
+  "job": { "id": "0190f3a2-6c1d-7e22-8a33-4d5e6f7a8b9d", "index": 1, "total": 1 },
+  "test": false,
   "details": {
     "type": "Box",
     "brand": null,
@@ -147,7 +153,9 @@ Một địa điểm:
   "path": ["Home", "Garage"],
   "location": { "id": "0190f3a2-0000-7000-8000-000000000001", "name": "Home" },
   "copies": 1,
-  "details": { "place_kind": "shelf", "children": 0, "things": 14 },
+  "job": { "id": "0190f3a2-7d2e-7f33-9b44-5e6f7a8b9c0e", "index": 1, "total": 1 },
+  "test": false,
+  "details": { "place_kind": "shelf", "compartment_of": null, "children": 0, "things": 14 },
   "params": {},
   "sent_at": "2026-12-02T09:32:05.000Z"
 }
@@ -160,10 +168,30 @@ Một địa điểm:
 - **Bộ nhận của bạn trả lời 2xx.** Nhãn được tính là đã in, giống như **Đã in xong?** với một tờ: lần đầu được giữ lại.
 - **Mọi trường hợp khác.** Bị từ chối, chuyển hướng (Kept không đi theo chuyển hướng), không phản hồi trong 10 giây hoặc địa chỉ không truy cập được sẽ hiển thị là «Máy in không nhận nhãn», kèm trạng thái bộ nhận của bạn đã trả lời nếu có. Kept không bao giờ hiển thị điều bộ nhận đã viết lại. Nhãn vẫn chưa in.
 - **Không thử lại.** Kept gửi một lần cho mỗi lần nhấn. Một lần in thất bại không được xếp hàng; hãy nhấn **Thử lại**.
-- **Giới hạn.** Tối đa 30 lần in mỗi phút cho mỗi địa điểm.
+- **Gửi thử.** Công tắc trong bảng in gửi đúng nhãn đó, được đánh dấu là thử (`test: true`, `Kept-Test: true`). Không có gì bị đánh dấu là đã in và lịch sử hoạt động ghi rõ đó là lần thử. Nó tính vào giới hạn như một lần in.
+- **Giới hạn.** Tối đa 300 nhãn mỗi phút cho mỗi địa điểm; mỗi nhãn tính là một, nên in mười nhãn là mười.
 - **Một nhãn chưa có ID ngắn** (đang được tạo) không gửi được. Hãy thử lại sau giây lát.
 
 Mỗi lần in, cũng như việc thiết lập, đổi và xóa webhook, đều có trong lịch sử hoạt động: đã in gì, bao nhiêu bản và có thành công không, không bao giờ có địa chỉ, tham số hay mã bí mật.
+
+## In nhiều nhãn
+
+Với webhook nhãn, những nơi in nhiều hơn một nhãn cũng gửi đến nó:
+
+- **In nhãn** trên phần đã chọn trong danh sách, kể cả khi chỉ có một món.
+- **In nhãn của chúng** trên các ngăn của một món nội thất. Nhãn của chính món nội thất đứng đầu, một công tắc có thể bỏ nó.
+- **Dán nhãn cho mọi thứ ở đây** trên một nơi hoặc một hộp: chọn **nhãn nào** (chưa in, hoặc tất cả), **đến đâu** (chỉ những gì nằm ngay đó, hoặc mọi thứ bên trong, kể cả các nơi) và nhãn của chính nơi hoặc hộp có đứng đầu không.
+
+Bảng cho biết số nhãn trước khi gửi, và nhận số bản (từ 1 đến 99, cho mỗi nhãn) cùng **Gửi thử**. Kept sau đó gửi **một yêu cầu cho mỗi nhãn**, lần lượt, theo thứ tự hiển thị: mỗi yêu cầu đúng bằng những gì một lần in đơn của nhãn đó gửi, cộng thêm `job` của nó. Mọi yêu cầu của một lần in dùng chung `id` của lượt in; `index` đếm từ 1 và `total` là số nhãn của lượt in. Bên nhận đang xếp nhãn vào một tờ có thể gom các nhãn của một lượt in. Một lần in hơn 100 nhãn đi qua nhiều lệnh gọi của cùng một lượt in.
+
+Máy in nào nhận nhãn nào do bên nhận của bạn quyết định, dựa trên nội dung: `kind` (hộp đựng, món đồ, nơi), `details.place_kind` và `details.compartment_of` (một cái kệ, các ngăn của nó) hoặc bất kỳ thứ gì trong `params`. Kept có một webhook cho mỗi địa điểm, không phải một cho mỗi máy in.
+
+- **Một nhãn bị bên nhận từ chối** (lỗi HTTP) không làm dừng các nhãn khác.
+- **Một nhãn hoàn toàn không gửi được** (không có kết nối, không trả lời kịp, địa chỉ riêng tư) làm dừng phần còn lại: chúng không được thử, vì sẽ gặp đúng điều đó.
+- Một nhãn mà người dùng không được xem, hoặc chưa có ID ngắn, sẽ không được gửi; các nhãn khác vẫn được gửi.
+- Mỗi nhãn bên nhận đã nhận được đánh dấu là đã in (trừ khi là thử) và được ghi lại, mỗi nhãn một dòng lịch sử.
+
+Khi có nhãn chưa được nhận, bảng vẫn mở và cho biết «Đã in 7 trên 10», kèm những nhãn chưa in và lý do. **Gửi lại những nhãn chưa in** gửi đúng những nhãn đó, như một lần in mới. **In trong trình duyệt** mở trình tạo tờ nhãn với cùng danh sách; nó in một loại mỗi đợt, nên nội dung của một nơi được chuyển sang đó dưới dạng các món đồ của nó.
 
 ## In qua API
 
@@ -178,7 +206,7 @@ Content-Type: application/json
 { "target": { "kind": "thing", "id": "<thing id>" }, "copies": 2 }
 ```
 
-`kind` là `thing` (vật chứa cũng là một đồ vật) hoặc `place`; `copies` là tùy chọn, từ 1 đến 99, mặc định 1. Phản hồi là `{"ok": true, "status": 200}`, trong đó `status` là điều bộ nhận của bạn đã trả lời. Nếu nhãn đã được gửi đi nhưng Kept không ghi được dòng lịch sử, phản hồi có thêm `"auditRecorded": false`; nhãn đã được gửi, và lặp lại với cùng khóa sẽ gửi lần nữa, với cùng `Kept-Delivery`.
+`kind` là `thing` (vật chứa cũng là một đồ vật) hoặc `place`; `copies` là tùy chọn, từ 1 đến 99, mặc định 1; `test: true` gửi nó như một lần thử (không có gì bị đánh dấu là đã in). Phản hồi là `{"ok": true, "status": 200}`, trong đó `status` là điều bộ nhận của bạn đã trả lời. Nếu nhãn đã được gửi đi nhưng Kept không ghi được dòng lịch sử, phản hồi có thêm `"auditRecorded": false`; nhãn đã được gửi, và lặp lại với cùng khóa sẽ gửi lần nữa, với cùng `Kept-Delivery`.
 
 Hãy gửi một `Idempotency-Key`: một lần lặp lại cùng yêu cầu với cùng khóa, sau khi lần đầu đã được trả lời, được trả lời từ lần đầu, kèm `Idempotent-Replayed: true`, và không gửi nhãn thứ hai cũng không ghi dòng lịch sử thứ hai ([tính idempotent](/developers/api/#idempotency)). Một lần lặp đến khi lần đầu còn đang chờ bộ nhận của bạn có thể gửi nhãn thứ hai; cả hai lần gửi mang cùng `Kept-Delivery`, nên bộ nhận bỏ qua lần giao đã nhận sẽ chỉ in một lần. Không có khóa thì mỗi lệnh gọi đều in, mỗi lần với `Kept-Delivery` riêng.
 
@@ -188,10 +216,32 @@ Hãy gửi một `Idempotency-Key`: một lần lặp lại cùng yêu cầu v�
 | `404` | Địa điểm không có webhook nhãn, hoặc đồ vật hay nơi đó không phải thứ bạn thấy được |
 | `409 conflict` | Không dùng được webhook đã lưu: nó không còn khớp với bản sao niêm phong, hoặc máy chủ này không mở được nó. Chủ sở hữu hoặc quản trị viên lưu lại trong ứng dụng, hoặc xóa nó |
 | `409 label_code_pending` | Nhãn chưa có ID ngắn |
-| `429` | Hơn 30 lần in mỗi phút trong địa điểm này |
+| `429` | Hơn 300 nhãn mỗi phút trong địa điểm này |
 | `502 webhook_failed` | Bộ nhận không nhận. `reason` là `timeout`, `network`, `private_address`, `redirect_refused` hoặc `http_<status>` |
 
 Token không thể đọc hay đổi cài đặt của webhook: việc đó do chủ sở hữu hoặc quản trị viên làm trong ứng dụng.
+
+### Nhiều nhãn trong một lệnh gọi
+
+```
+POST /api/v1/locations/<location id>/label-webhook/print-many
+Authorization: Bearer kpt_…
+Idempotency-Key: print-shelf-1
+Content-Type: application/json
+
+{ "targets": [ { "kind": "thing", "id": "<thing id>" }, { "kind": "place", "id": "<place id>" } ],
+  "copies": 1 }
+```
+
+Từ 1 đến 100 đích, cùng `copies` (và tùy chọn `test`) cho tất cả. Với danh sách dài hơn, hãy gọi nhiều lần và gửi cùng một `job` trong mỗi lần: `{"id": "<một uuid bạn tạo>", "offset": <số nhãn đã gửi>, "total": <số nhãn của cả lượt in>}`; không có `job` thì lệnh gọi là một lượt in riêng. Phản hồi luôn là `200` kèm kết quả cho từng đích, theo thứ tự:
+
+```json
+{ "job": { "id": "…", "total": 2 },
+  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+```
+
+`status` là `sent`, `rejected` (bên nhận của bạn trả lời bằng lỗi HTTP), `failed` (không gửi được: `error` là `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` hoặc `redirect_refused`) hoặc `skipped` (không được thử, một nhãn trước đó không gửi được). Một nơi chưa có ID ngắn sẽ được cấp một ID. `Idempotency-Key` bao trùm cả lệnh gọi, và `Kept-Delivery` của mỗi nhãn được suy ra từ nó. Một lệnh gọi không vừa với phần còn lại của 300 nhãn mỗi phút sẽ bị từ chối toàn bộ, `429`, trước khi gửi bất cứ thứ gì. Token không thể liệt kê những gì nội dung của một nơi sẽ in: việc đó thuộc về ứng dụng.
 
 ## Địa chỉ trên mạng của riêng bạn
 
