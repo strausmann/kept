@@ -788,6 +788,7 @@ export default function SheetView({ location }: { location: LocationDetail }) {
         <SelectionBar
           ids={selectedRows.map((r) => r.id)}
           locationId={location.id}
+          nameOf={(id) => byId.get(id)?.name}
           collapsed={selection.ids.size === 0}
           doneLabel={<Trans>Clear</Trans>}
           onDone={() => setSelection(NO_SELECTION)}

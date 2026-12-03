@@ -22711,3 +22711,89 @@ msgstr "Mã bí mật đã lưu sẽ bị xóa"
 #: src/components/label-webhook/connection-settings.tsx
 msgid "The saved webhook can't be read, either because it no longer matches its sealed copy or because this server's secret key changed, so Print can't send. Fill it in again and save to repair it, or remove it. The saved secret and parameters are not kept: enter them again."
 msgstr "Không đọc được webhook đã lưu, do nó không còn khớp với bản sao niêm phong hoặc do khóa bí mật của máy chủ này đã thay đổi, nên «In» không thể gửi. Hãy điền lại và lưu để sửa, hoặc xóa nó. Mã bí mật đã lưu và các tham số không được giữ lại: hãy nhập lại."
+
+#. placeholder {0}: targets.length
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# label} other {# labels}}"
+msgstr "{0, plural, one {# nhãn} other {# nhãn}}"
+
+#. placeholder {0}: listing.data.more
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# more isn't listed: print these first, then open this sheet again} other {# more aren't listed: print these first, then open this sheet again}}"
+msgstr "{0, plural, one {# nhãn nữa không có trong danh sách: hãy in những nhãn này trước, rồi mở lại trang này} other {# nhãn nữa không có trong danh sách: hãy in những nhãn này trước, rồi mở lại trang này}}"
+
+#. placeholder {0}: sent.length
+#: src/components/label-webhook/print-dialog.tsx
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# test label sent to the printer} other {# test labels sent to the printer}}"
+msgstr "{0, plural, one {Đã gửi # nhãn thử đến máy in} other {Đã gửi # nhãn thử đến máy in}}"
+
+#. placeholder {0}: listing.data.pending
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# thing has no ID yet and is left out} other {# things have no ID yet and are left out}}"
+msgstr "{0, plural, one {# đồ vật chưa có ID và bị bỏ qua} other {# đồ vật chưa có ID và bị bỏ qua}}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{takenText} of {totalText} printed"
+msgstr "Đã in {takenText} trên {totalText}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{takenText} of {totalText} sent as a test"
+msgstr "Đã gửi thử {takenText} trên {totalText}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Everything inside"
+msgstr "Mọi thứ bên trong"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "How far"
+msgstr "Đến đâu"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Its ID is still being made."
+msgstr "ID của nó vẫn đang được tạo."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not found, or not yours to print."
+msgstr "Không tìm thấy, hoặc bạn không được phép in nhãn này."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not printed yet"
+msgstr "Chưa in"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not tried: an earlier label could not be sent."
+msgstr "Chưa thử: nhãn trước đó không gửi được."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Only what lies here"
+msgstr "Chỉ những gì nằm ở đây"
+
+#: src/components/label-webhook/print-dialog.tsx
+msgid "Send as test"
+msgstr "Gửi thử"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Send the unprinted again"
+msgstr "Gửi lại những nhãn chưa in"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "The labels weren't sent"
+msgstr "Các nhãn chưa được gửi"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "The list couldn't be read. Close this and try again."
+msgstr "Không đọc được danh sách. Hãy đóng lại và thử lại."
+
+#: src/components/label-webhook/print-dialog.tsx
+msgid "The printer gets it marked as a test. Nothing is marked as printed."
+msgstr "Máy in nhận nhãn được đánh dấu là thử. Không có gì bị đánh dấu là đã in."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Which labels"
+msgstr "Những nhãn nào"
+
+#: src/components/places/compartments.tsx
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "With the label of {unit}"
+msgstr "Kèm nhãn của {unit}"

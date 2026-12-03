@@ -16,6 +16,9 @@ import { type ReactNode, useState } from 'react';
 import { useAllLocations } from '@/api/queries';
 import { CheckIcon } from '@/components/icons';
 import { AddToIncidentSheet } from '@/components/incidents/lazy';
+import { builderSearch } from '@/components/label-webhook/browser-list';
+import { PrintManyDialog } from '@/components/label-webhook/print-many-dialog';
+import { useWebhookRoute } from '@/components/label-webhook/use-webhook-route';
 import { useScanStore } from '@/components/scan/use-scan-store';
 import { TrayIcon } from '@/components/tray/tray-icon';
 import { pickUp } from '@/components/tray/use-tray';
@@ -27,6 +30,7 @@ import { useOnline } from '@/lib/online';
 export function SelectionBar({
   ids,
   locationId,
+  nameOf,
   collapsed = false,
   children,
   trash,
@@ -36,6 +40,8 @@ export function SelectionBar({
   /** The selected things, in the list's order. */
   ids: readonly string[];
   locationId: string;
+  /** What a selected thing is called (for the print sheet's list of what was not printed). */
+  nameOf?: (id: string) => string | null | undefined;
   /** Nothing selected and nothing to show: only the announcement stays, so the first tick is
    * heard too (the spreadsheet shows the bar once a row is selected). */
   collapsed?: boolean;
@@ -85,6 +91,19 @@ export function SelectionBar({
   };
   const [incidentFor, setIncidentFor] = useState<string[]>([]);
 
+  // With a label webhook set up (every member may ask), "Print labels" sends there, one request
+  // per thing; else the batch builder.
+  const route = useWebhookRoute(locationId, canLabel);
+  const [printing, setPrinting] = useState(false);
+  const toBuilder = (list: readonly string[]) =>
+    void navigate({
+      to: '/labels',
+      search: builderSearch(
+        locationId,
+        list.map((id) => ({ kind: 'thing' as const, id })),
+      ),
+    });
+
   const count = none ? (
     <Trans>Choose things</Trans>
   ) : (
@@ -131,7 +150,10 @@ export function SelectionBar({
               variant="secondary"
               isDisabled={none}
               onPress={() =>
-                void navigate({ to: '/labels', search: { loc: locationId, things: ids.join(',') } })
+                route.decide(
+                  () => setPrinting(true),
+                  () => toBuilder(ids),
+                )
               }
             >
               <Trans>Print labels</Trans>
@@ -169,6 +191,20 @@ export function SelectionBar({
           </Button>
         </div>
       )}
+      {route.configured ? (
+        <PrintManyDialog
+          locationId={locationId}
+          title={t`Print labels`}
+          source={{
+            type: 'list',
+            targets: ids.map((id) => ({ kind: 'thing' as const, id, name: nameOf?.(id) })),
+          }}
+          isOpen={printing}
+          onOpenChange={setPrinting}
+          onPrintInBrowser={(list) => toBuilder(list.map((x) => x.id))}
+          onPrinted={onDone}
+        />
+      ) : null}
       {incidentFor.length ? (
         <AddToIncidentSheet
           locationId={locationId}

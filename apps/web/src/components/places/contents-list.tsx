@@ -412,6 +412,7 @@ export function ContentsList({ parent, canEdit, view, empty }: ContentsListProps
         <SelectionBar
           ids={selected}
           locationId={parent.locationId}
+          nameOf={(id) => things.find((x) => x.id === id)?.name}
           doneLabel={<Trans>Done</Trans>}
           onDone={stopSelecting}
           trash={

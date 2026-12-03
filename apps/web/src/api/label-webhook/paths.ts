@@ -12,6 +12,8 @@ export const labelWebhookPaths = {
   status: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/status`,
   test: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/test`,
   print: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/print`,
+  printMany: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/print-many`,
+  targets: (locationId: string) => `${V1}/locations/${seg(locationId)}/label-webhook/targets`,
 };
 
 export const LABEL_WEBHOOK_METHODS: Record<keyof typeof labelWebhookPaths, readonly string[]> = {
@@ -19,4 +21,6 @@ export const LABEL_WEBHOOK_METHODS: Record<keyof typeof labelWebhookPaths, reado
   status: ['GET'],
   test: ['POST'],
   print: ['POST'],
+  printMany: ['POST'],
+  targets: ['GET'],
 };

@@ -65,7 +65,14 @@ function pattern(template: string): RegExp {
 export type MockApi = {
   fetch: typeof fetch;
   state: MockState;
-  calls: { method: string; path: string; body: unknown; headers: Record<string, string> }[];
+  calls: {
+    method: string;
+    path: string;
+    /** The query string as sent, with its `?` (empty without one). */
+    search: string;
+    body: unknown;
+    headers: Record<string, string>;
+  }[];
   /** Replace one route. `handler` may return a never-settling promise to hold a loading state. */
   on: (method: string, template: string, handler: Handler) => void;
   /** Hold every matching request pending forever (loading-state tests). */
@@ -713,7 +720,7 @@ export function createMockApi(state: MockState): MockApi {
       (init?.headers as Record<string, string> | undefined) ?? {},
     ))
       headers[k.toLowerCase()] = v;
-    calls.push({ method, path: url.pathname, body, headers });
+    calls.push({ method, path: url.pathname, search: url.search, body, headers });
     for (const r of routes) {
       if (r.method !== method) continue;
       const m = r.re.exec(url.pathname);

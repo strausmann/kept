@@ -30669,3 +30669,89 @@ msgstr "Das gespeicherte Geheimnis wird entfernt"
 #: src/components/label-webhook/connection-settings.tsx
 msgid "The saved webhook can't be read, either because it no longer matches its sealed copy or because this server's secret key changed, so Print can't send. Fill it in again and save to repair it, or remove it. The saved secret and parameters are not kept: enter them again."
 msgstr "Der gespeicherte Webhook lässt sich nicht lesen, entweder weil er nicht mehr mit seiner verschlüsselten Kopie übereinstimmt oder weil sich der geheime Schlüssel dieses Servers geändert hat, deshalb kann „Drucken“ nicht senden. Fülle ihn erneut aus und speichere, um ihn zu reparieren, oder entferne ihn. Das gespeicherte Geheimnis und die Parameter bleiben nicht erhalten: Gib sie erneut ein."
+
+#. placeholder {0}: targets.length
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# label} other {# labels}}"
+msgstr "{0, plural, one {# Etikett} other {# Etiketten}}"
+
+#. placeholder {0}: listing.data.more
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# more isn't listed: print these first, then open this sheet again} other {# more aren't listed: print these first, then open this sheet again}}"
+msgstr "{0, plural, one {# weiteres steht nicht in der Liste: Drucke zuerst diese, öffne das Blatt dann noch einmal} other {# weitere stehen nicht in der Liste: Drucke zuerst diese, öffne das Blatt dann noch einmal}}"
+
+#. placeholder {0}: sent.length
+#: src/components/label-webhook/print-dialog.tsx
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# test label sent to the printer} other {# test labels sent to the printer}}"
+msgstr "{0, plural, one {# Test-Etikett an den Drucker gesendet} other {# Test-Etiketten an den Drucker gesendet}}"
+
+#. placeholder {0}: listing.data.pending
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# thing has no ID yet and is left out} other {# things have no ID yet and are left out}}"
+msgstr "{0, plural, one {# Gegenstand hat noch keine ID und bleibt weg} other {# Gegenstände haben noch keine ID und bleiben weg}}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{takenText} of {totalText} printed"
+msgstr "{takenText} von {totalText} gedruckt"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{takenText} of {totalText} sent as a test"
+msgstr "{takenText} von {totalText} als Test gesendet"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Everything inside"
+msgstr "Alles darin"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "How far"
+msgstr "Wie weit"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Its ID is still being made."
+msgstr "Die ID wird noch erzeugt."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not found, or not yours to print."
+msgstr "Nicht gefunden, oder du darfst es nicht drucken."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not printed yet"
+msgstr "Noch nicht gedruckt"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not tried: an earlier label could not be sent."
+msgstr "Nicht versucht: Ein früheres Etikett konnte nicht gesendet werden."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Only what lies here"
+msgstr "Nur, was hier liegt"
+
+#: src/components/label-webhook/print-dialog.tsx
+msgid "Send as test"
+msgstr "Als Test senden"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Send the unprinted again"
+msgstr "Nicht gedruckte erneut senden"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "The labels weren't sent"
+msgstr "Die Etiketten wurden nicht gesendet"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "The list couldn't be read. Close this and try again."
+msgstr "Die Liste konnte nicht gelesen werden. Schließe dies und versuche es erneut."
+
+#: src/components/label-webhook/print-dialog.tsx
+msgid "The printer gets it marked as a test. Nothing is marked as printed."
+msgstr "Der Drucker bekommt es als Test markiert. Nichts wird als gedruckt markiert."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Which labels"
+msgstr "Welche Etiketten"
+
+#: src/components/places/compartments.tsx
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "With the label of {unit}"
+msgstr "Mit dem Etikett von {unit}"

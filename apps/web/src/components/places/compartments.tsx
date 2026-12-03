@@ -16,6 +16,7 @@
  */
 import {
   type Compartment,
+  can,
   mergeProblem,
   type PlaceOrientation,
   type TurnDirection,
@@ -23,7 +24,7 @@ import {
 } from '@kept/shared';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useMemo, useState } from 'react';
 import { ToggleButton } from 'react-aria-components';
 import { written } from '@/api/client';
@@ -35,7 +36,11 @@ import type {
   TurnBody,
 } from '@/api/inventory/types';
 import { mapKeys } from '@/api/map/queries';
+import { useAllLocations } from '@/api/queries';
 import { useOfferUndo } from '@/components/history/undo';
+import { builderSearch } from '@/components/label-webhook/browser-list';
+import { PrintManyDialog } from '@/components/label-webhook/print-many-dialog';
+import { useWebhookRoute } from '@/components/label-webhook/use-webhook-route';
 import { LinkButton, Notice, Section, useErrorText } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { DialogFooter } from '@/components/ui/dialog';
@@ -142,6 +147,13 @@ export function CompartmentsSection({ place, canEdit, labels }: CompartmentsProp
   // Every change is the server's: offline, Turn, Merge and Split wait.
   const online = useOnline();
   const name = place.name;
+  // With a label webhook set up (every member may ask), "Print their labels" sends there: the
+  // furniture's own label first (a switch leaves it out), then the compartments as they count.
+  const navigate = useNavigate();
+  const here = useAllLocations().data?.find((l) => l.id === place.locationId);
+  const route = useWebhookRoute(place.locationId, labels && !!here && can(here.role, 'labels.use'));
+  const [printing, setPrinting] = useState(false);
+  const unit = isolate(name);
 
   const merge = useMutation({
     mutationFn: () => furnitureApi.merge(place.id, picked),
@@ -308,19 +320,49 @@ export function CompartmentsSection({ place, canEdit, labels }: CompartmentsProp
             </>
           ) : null}
           {labels && mode === 'view' ? (
-            <LinkButton
-              size="small"
-              variant="ghost"
-              to="/labels"
-              search={{ loc: place.locationId, places: ordered.map((c) => c.id).join(',') }}
-            >
-              <Trans>Print their labels</Trans>
-            </LinkButton>
+            route.configured ? (
+              <Button size="small" variant="ghost" onPress={() => setPrinting(true)}>
+                <Trans>Print their labels</Trans>
+              </Button>
+            ) : (
+              <LinkButton
+                size="small"
+                variant="ghost"
+                to="/labels"
+                search={{ loc: place.locationId, places: ordered.map((c) => c.id).join(',') }}
+              >
+                <Trans>Print their labels</Trans>
+              </LinkButton>
+            )
           ) : null}
         </div>
       </div>
       {turning ? (
         <TurnSheet place={place} furniture={furniture} onClose={() => setTurning(false)} />
+      ) : null}
+      {route.configured ? (
+        <PrintManyDialog
+          locationId={place.locationId}
+          title={t`Print their labels`}
+          source={{
+            type: 'list',
+            targets: ordered.map((c) => ({
+              kind: 'place' as const,
+              id: c.id,
+              name: c.name,
+              code: c.shortCode,
+            })),
+            first: {
+              target: { kind: 'place', id: place.id, name: place.name, code: place.shortCode },
+              label: <Trans>With the label of {unit}</Trans>,
+            },
+          }}
+          isOpen={printing}
+          onOpenChange={setPrinting}
+          onPrintInBrowser={(list) =>
+            void navigate({ to: '/labels', search: builderSearch(place.locationId, list) })
+          }
+        />
       ) : null}
     </Section>
   );

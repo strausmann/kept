@@ -14,14 +14,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ApiError, isApiError } from '../client';
 import { IDS, type MockState, memberScenario, ownerScenario } from '../mock/fixtures';
 import { createMockApi } from '../mock/server';
-import { failLabelWebhook, labelsSent, labelWebhookMockRoutes, seedLabelWebhook } from './mock';
+import {
+  failLabelTargets,
+  failLabelWebhook,
+  labelJobs,
+  labelsSent,
+  labelWebhookMockRoutes,
+  seedLabelWebhook,
+} from './mock';
 import { LABEL_WEBHOOK_METHODS, labelWebhookPaths } from './paths';
 import {
   labelWebhookApi as api,
   keptAnswered,
+  PRINT_MANY_CALL,
   PrintBusyError,
   printFailure,
   usePrintLabel,
+  usePrintMany,
   useRemoveLabelWebhook,
   useSaveLabelWebhook,
 } from './queries';
@@ -382,5 +391,238 @@ describe('save and remove refresh what the screens read', () => {
     });
     unmount();
     await waitFor(() => expect(qc.getMutationCache().getAll()).toHaveLength(0));
+  });
+});
+
+describe('printing several labels', () => {
+  const thingIds = (state: MockState, n: number) =>
+    state.inventory.things
+      .filter((t) => t.locationId === L && t.deletedAt === null)
+      .slice(0, n)
+      .map((t) => ({ kind: 'thing' as const, id: t.id }));
+
+  /** A fetch that records the print-many bodies and keys and answers `answer` for them. */
+  function recording(
+    state: MockState,
+    answer?: (body: { targets: { kind: string; id: string }[] }, n: number) => unknown,
+  ) {
+    const mock = createMockApi(state);
+    const sent: { body: Record<string, unknown>; key: string }[] = [];
+    vi.stubGlobal('fetch', ((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === labelWebhookPaths.printMany(L) && answer) {
+        const body = JSON.parse(String(init?.body));
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        sent.push({ body, key: headers['idempotency-key'] ?? '' });
+        const out = answer(body, sent.length);
+        return Promise.resolve(
+          out instanceof Response
+            ? out
+            : new Response(JSON.stringify(out), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+              }),
+        );
+      }
+      if (String(input) === labelWebhookPaths.printMany(L)) {
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        sent.push({ body: JSON.parse(String(init?.body)), key: headers['idempotency-key'] ?? '' });
+      }
+      return mock.fetch(input, init);
+    }) as typeof fetch);
+    return sent;
+  }
+
+  it('the mock sends each target on its own, marks them printed and keeps one job', async () => {
+    const state = use(ownerScenario());
+    seedLabelWebhook(state, L);
+    const targets = thingIds(state, 3);
+    for (const t of state.inventory.things) t.labelPrinted = false;
+    const answer = await api.printMany(L, { targets, copies: 2 }, 'k1');
+    expect(answer.results.map((r) => r.status)).toEqual(['sent', 'sent', 'sent']);
+    expect(labelsSent(state).map((x) => x.body.target.id)).toEqual(targets.map((x) => x.id));
+    expect(labelsSent(state).every((x) => x.body.copies === 2)).toBe(true);
+    expect(labelJobs(state)).toEqual([
+      { id: answer.job.id, labels: targets.map((x) => x.id), test: false },
+    ]);
+    for (const t of targets)
+      expect(state.inventory.things.find((x) => x.id === t.id)?.labelPrinted).toBe(true);
+    // The same key answers from the first answer, and sends nothing more.
+    expect(await api.printMany(L, { targets, copies: 2 }, 'k1')).toEqual(answer);
+    expect(labelsSent(state)).toHaveLength(3);
+  });
+
+  it('a test marks nothing printed', async () => {
+    const state = use(ownerScenario());
+    seedLabelWebhook(state, L);
+    const targets = thingIds(state, 2);
+    for (const t of state.inventory.things) t.labelPrinted = false;
+    await api.printMany(L, { targets, test: true }, 'k-test');
+    expect(labelJobs(state)[0]?.test).toBe(true);
+    for (const t of targets)
+      expect(state.inventory.things.find((x) => x.id === t.id)?.labelPrinted).toBe(false);
+  });
+
+  it('refuses a body the server would: none, over 100, twice, bad copies, a job too small', async () => {
+    const state = use(ownerScenario());
+    seedLabelWebhook(state, L);
+    const one = thingIds(state, 1);
+    const bad = [
+      { targets: [] },
+      { targets: Array.from({ length: 101 }, () => one[0]) },
+      { targets: [...one, ...one] },
+      { targets: one, copies: 0 },
+      { targets: one, job: { id: 'x', offset: 1, total: 1 } },
+    ];
+    for (const body of bad) {
+      expect((await fail(api.printMany(L, body as never, 'k'))).status).toBe(400);
+    }
+    expect(labelsSent(state)).toHaveLength(0);
+  });
+
+  it('usePrintMany: one call, one key, and an outcome per target', async () => {
+    const state = use(ownerScenario());
+    seedLabelWebhook(state, L);
+    const sent = recording(state);
+    const targets = thingIds(state, 3);
+    failLabelTargets(state, [targets[1]?.id as string], 'http_500');
+    const { result } = renderHook(() => usePrintMany(L), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ targets, copies: 2 });
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.body).toMatchObject({ copies: 2, targets });
+    expect(sent[0]?.body).not.toHaveProperty('job'); // one call needs no job of its own
+    await waitFor(() =>
+      expect(result.current.data?.results.map((r) => r.status)).toEqual([
+        'sent',
+        'rejected',
+        'sent',
+      ]),
+    );
+  });
+
+  it('usePrintMany: more than 100 go out as calls of one job, in order', async () => {
+    const state = use(ownerScenario());
+    seedLabelWebhook(state, L);
+    const targets = Array.from({ length: 205 }, (_, i) => ({
+      kind: 'thing' as const,
+      id: `t-${i}`,
+    }));
+    const sent = recording(state, (body) => ({
+      job: { id: 'x', total: 205 },
+      results: body.targets.map((t) => ({ ...t, status: 'sent', receiverStatus: 200 })),
+    }));
+    const { result } = renderHook(() => usePrintMany(L), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ targets });
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(PRINT_MANY_CALL).toBe(100);
+    expect(sent.map((s) => (s.body.targets as unknown[]).length)).toEqual([100, 100, 5]);
+    const jobs = sent.map((s) => s.body.job as { id: string; offset: number; total: number });
+    expect(jobs.map((j) => [j.offset, j.total])).toEqual([
+      [0, 205],
+      [100, 205],
+      [200, 205],
+    ]);
+    expect(new Set(jobs.map((j) => j.id)).size).toBe(1);
+    expect(new Set(sent.map((s) => s.key)).size).toBe(3); // a key per call
+    expect(result.current.data?.results).toHaveLength(205);
+  });
+
+  it('usePrintMany: a call that could not send stops the later ones as skipped', async () => {
+    const state = use(ownerScenario());
+    seedLabelWebhook(state, L);
+    const targets = Array.from({ length: 150 }, (_, i) => ({
+      kind: 'thing' as const,
+      id: `t-${i}`,
+    }));
+    const sent = recording(state, (body, n) => ({
+      job: { id: 'x', total: 150 },
+      results: body.targets.map((t, i) => ({
+        ...t,
+        status: n === 1 && i === 40 ? 'failed' : n === 1 && i > 40 ? 'skipped' : 'sent',
+        ...(n === 1 && i === 40 ? { error: 'network' } : {}),
+      })),
+    }));
+    const { result } = renderHook(() => usePrintMany(L), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ targets });
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(sent).toHaveLength(1); // the second call was never made
+    const statuses = result.current.data?.results.map((r) => r.status) ?? [];
+    expect(statuses).toHaveLength(150);
+    expect(statuses.slice(100).every((s) => s === 'skipped')).toBe(true);
+  });
+
+  it('usePrintMany: a later call that fails keeps what went out and leaves the rest unsent', async () => {
+    const state = use(ownerScenario());
+    seedLabelWebhook(state, L);
+    const targets = Array.from({ length: 150 }, (_, i) => ({
+      kind: 'thing' as const,
+      id: `t-${i}`,
+    }));
+    recording(state, (body, n) =>
+      n === 2
+        ? new Response(JSON.stringify({ error: 'Slow down.', code: 'rate_limited' }), {
+            status: 429,
+            headers: { 'content-type': 'application/json' },
+          })
+        : {
+            job: { id: 'x', total: 150 },
+            results: body.targets.map((t) => ({ ...t, status: 'sent', receiverStatus: 200 })),
+          },
+    );
+    const { result } = renderHook(() => usePrintMany(L), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ targets });
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const results = result.current.data?.results ?? [];
+    expect(results.slice(0, 100).every((r) => r.status === 'sent')).toBe(true);
+    expect(results.slice(100).every((r) => r.status === 'failed')).toBe(true);
+    // The first call failing is the print failing.
+    const again = renderHook(() => usePrintMany(L), { wrapper });
+    recording(
+      state,
+      () => new Response('{}', { status: 429, headers: { 'content-type': 'application/json' } }),
+    );
+    await act(async () => {
+      await again.result.current
+        .mutateAsync({ targets: targets.slice(0, 3) })
+        .catch(() => undefined);
+    });
+    await waitFor(() => expect(again.result.current.isError).toBe(true));
+  });
+
+  it('usePrintMany: the key is kept for a retry only when no answer came, and not for another list', async () => {
+    const state = use(ownerScenario());
+    seedLabelWebhook(state, L);
+    const mock = createMockApi(state);
+    let offline = true;
+    const keys: string[] = [];
+    vi.stubGlobal('fetch', ((input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      if (String(input) === labelWebhookPaths.printMany(L))
+        keys.push(headers['idempotency-key'] ?? '');
+      return offline ? Promise.reject(new TypeError('Failed to fetch')) : mock.fetch(input, init);
+    }) as typeof fetch);
+    const targets = thingIds(state, 3);
+    const { result } = renderHook(() => usePrintMany(L), { wrapper });
+    const click = async (body: Parameters<typeof result.current.mutateAsync>[0]) => {
+      await act(async () => {
+        await result.current.mutateAsync(body).catch(() => undefined);
+      });
+    };
+    await click({ targets });
+    offline = false;
+    await click({ targets });
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]); // no answer came: the very same request, the same key
+    await click({ targets }); // it succeeded; this is a new click
+    await click({ targets: targets.slice(0, 2) }); // "send the unprinted again": another list
+    expect(new Set(keys).size).toBe(3);
+    expect(labelsSent(state)).toHaveLength(3 + 3 + 2);
   });
 });

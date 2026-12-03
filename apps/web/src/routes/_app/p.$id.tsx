@@ -42,7 +42,9 @@ import {
   TrashIcon,
 } from '@/components/icons';
 import { IdChip } from '@/components/id-chip';
+import { builderSearch } from '@/components/label-webhook/browser-list';
 import { PrintToWebhookDialog } from '@/components/label-webhook/print-dialog';
+import { PrintManyDialog } from '@/components/label-webhook/print-many-dialog';
 import { useWebhookRoute } from '@/components/label-webhook/use-webhook-route';
 import {
   EmptyState,
@@ -565,6 +567,7 @@ function LabelRow({ place, location }: { place: PlaceView; location: LocationDet
   const route = useWebhookRoute(location.id, on && accessOf(location).can('labels.use'));
   const viaWebhook = route.configured;
   const [printing, setPrinting] = useState(false);
+  const [printingContents, setPrintingContents] = useState(false);
   const locationName = useLocationName()(location);
   const toBuilder = () =>
     void navigate({ to: '/labels', search: { loc: location.id, places: place.id } });
@@ -605,13 +608,38 @@ function LabelRow({ place, location }: { place: PlaceView; location: LocationDet
       title={<Trans>Label everything here</Trans>}
       subtitle={<Trans>Print labels for what's in here that never had one printed</Trans>}
       onPress={() =>
-        void navigate({
-          to: '/labels',
-          search: { loc: location.id, unprinted: 1, place: place.id },
-        })
+        route.decide(
+          () => setPrintingContents(true),
+          () =>
+            void navigate({
+              to: '/labels',
+              search: { loc: location.id, unprinted: 1, place: place.id },
+            }),
+        )
       }
     />
   );
+  // With a webhook: the same row opens the print sheet (which labels, how far, the place's own).
+  const contentsDialog = viaWebhook ? (
+    <PrintManyDialog
+      locationId={location.id}
+      title={t`Label everything here`}
+      source={{
+        type: 'contents',
+        root: {
+          kind: 'place',
+          id: place.id,
+          name: place.isUnplaced ? t`Unplaced` : place.name,
+          code: place.shortCode,
+        },
+      }}
+      isOpen={printingContents}
+      onOpenChange={setPrintingContents}
+      onPrintInBrowser={(list) =>
+        void navigate({ to: '/labels', search: builderSearch(location.id, list) })
+      }
+    />
+  ) : null;
   // #329: a pre-printed blank stuck on the shelf or door, claimed for this place by scanning it.
   const blank = (
     <ActionRow
@@ -648,6 +676,7 @@ function LabelRow({ place, location }: { place: PlaceView; location: LocationDet
         ) : null}
         {blank}
         {everything}
+        {contentsDialog}
       </>
     );
   return (
@@ -660,6 +689,7 @@ function LabelRow({ place, location }: { place: PlaceView; location: LocationDet
       />
       {blank}
       {everything}
+      {contentsDialog}
     </>
   );
 }

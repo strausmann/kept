@@ -438,12 +438,51 @@ describe('Print to the webhook', () => {
     await waitFor(() => expect(pathOf(router)).toBe('/labels'));
   });
 
-  it('Label everything here stays the batch builder, with a webhook too', async () => {
+  it('Label everything here asks the webhook first, and the browser is one tap away', async () => {
     const { user, router } = await renderApp(`/p/${INV_IDS.place.office}`, {
       state: withWebhook(),
     });
     await findHeading('Office');
     await user.click(await screen.findByRole('button', { name: /^Label everything here/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Label everything here' });
+    expect(pathOf(router)).not.toBe('/labels');
+    await user.click(within(dialog).getByRole('button', { name: 'Print in browser instead' }));
     await waitFor(() => expect(pathOf(router)).toBe('/labels'));
+  });
+
+  it('send_as_test: the switch sends the label marked as a test and marks nothing printed', async () => {
+    const state = withWebhook();
+    const box = state.inventory.things.find((t) => t.id === T.box3);
+    if (box) box.labelPrinted = false;
+    const { user, mock } = await renderApp(`/t/${T.box3}`, { state });
+    const dialog = await openPrintSheet(user);
+    const test = within(dialog).getByRole('switch', { name: 'Send as test' });
+    expect(test).not.toBeChecked();
+    await user.click(test);
+    expect(
+      within(dialog).getByText(
+        'The printer gets it marked as a test. Nothing is marked as printed.',
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Print' }));
+    expect(await screen.findByText('1 test label sent to the printer')).toBeInTheDocument();
+    expect(mock.lastCall('POST', PRINT)?.body).toEqual({
+      target: { kind: 'thing', id: T.box3 },
+      copies: 1,
+      test: true,
+    });
+    expect(box?.labelPrinted).toBe(false);
+  });
+
+  it('the test switch starts off every time the sheet opens', async () => {
+    const { user } = await renderApp(`/t/${T.box3}`, { state: withWebhook() });
+    const dialog = await openPrintSheet(user);
+    await user.click(within(dialog).getByRole('switch', { name: 'Send as test' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Print label' })).toBeNull());
+    const sheet = await screen.findByRole('dialog', { name: 'Label' });
+    await user.click(within(sheet).getByRole('button', { name: 'Print' }));
+    const again = await screen.findByRole('dialog', { name: 'Print label' });
+    expect(within(again).getByRole('switch', { name: 'Send as test' })).not.toBeChecked();
   });
 });

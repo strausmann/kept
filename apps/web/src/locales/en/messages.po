@@ -30669,3 +30669,89 @@ msgstr "The saved secret is removed"
 #: src/components/label-webhook/connection-settings.tsx
 msgid "The saved webhook can't be read, either because it no longer matches its sealed copy or because this server's secret key changed, so Print can't send. Fill it in again and save to repair it, or remove it. The saved secret and parameters are not kept: enter them again."
 msgstr "The saved webhook can't be read, either because it no longer matches its sealed copy or because this server's secret key changed, so Print can't send. Fill it in again and save to repair it, or remove it. The saved secret and parameters are not kept: enter them again."
+
+#. placeholder {0}: targets.length
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# label} other {# labels}}"
+msgstr "{0, plural, one {# label} other {# labels}}"
+
+#. placeholder {0}: listing.data.more
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# more isn't listed: print these first, then open this sheet again} other {# more aren't listed: print these first, then open this sheet again}}"
+msgstr "{0, plural, one {# more isn't listed: print these first, then open this sheet again} other {# more aren't listed: print these first, then open this sheet again}}"
+
+#. placeholder {0}: sent.length
+#: src/components/label-webhook/print-dialog.tsx
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# test label sent to the printer} other {# test labels sent to the printer}}"
+msgstr "{0, plural, one {# test label sent to the printer} other {# test labels sent to the printer}}"
+
+#. placeholder {0}: listing.data.pending
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# thing has no ID yet and is left out} other {# things have no ID yet and are left out}}"
+msgstr "{0, plural, one {# thing has no ID yet and is left out} other {# things have no ID yet and are left out}}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{takenText} of {totalText} printed"
+msgstr "{takenText} of {totalText} printed"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{takenText} of {totalText} sent as a test"
+msgstr "{takenText} of {totalText} sent as a test"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Everything inside"
+msgstr "Everything inside"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "How far"
+msgstr "How far"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Its ID is still being made."
+msgstr "Its ID is still being made."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not found, or not yours to print."
+msgstr "Not found, or not yours to print."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not printed yet"
+msgstr "Not printed yet"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not tried: an earlier label could not be sent."
+msgstr "Not tried: an earlier label could not be sent."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Only what lies here"
+msgstr "Only what lies here"
+
+#: src/components/label-webhook/print-dialog.tsx
+msgid "Send as test"
+msgstr "Send as test"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Send the unprinted again"
+msgstr "Send the unprinted again"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "The labels weren't sent"
+msgstr "The labels weren't sent"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "The list couldn't be read. Close this and try again."
+msgstr "The list couldn't be read. Close this and try again."
+
+#: src/components/label-webhook/print-dialog.tsx
+msgid "The printer gets it marked as a test. Nothing is marked as printed."
+msgstr "The printer gets it marked as a test. Nothing is marked as printed."
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Which labels"
+msgstr "Which labels"
+
+#: src/components/places/compartments.tsx
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "With the label of {unit}"
+msgstr "With the label of {unit}"

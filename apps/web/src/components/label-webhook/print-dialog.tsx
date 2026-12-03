@@ -36,17 +36,18 @@ import { useInvalidateBrowse } from '@/components/places/api';
 import { usePlaceName } from '@/components/places/labels';
 import { Sheet } from '@/components/things/sheet';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/toast';
 import { formatLocale, usePrefs } from '@/lib/prefs';
 import { useReasonWords } from './words';
 
 export type PrintTarget = { kind: 'thing' | 'place'; id: string };
 
-const step =
+export const stepClass =
   'grid size-11 cursor-pointer place-items-center rounded-[10px] text-[20px] text-ink outline-none transition-colors data-disabled:cursor-default data-disabled:text-ink-3 data-focus-visible:outline-2 data-focus-visible:outline-info data-pressed:bg-sunken [@media(hover:hover)]:data-hovered:bg-sunken';
 
 /** What to say when a print did not go: a title and the sentence under it. */
-function useFailureText() {
+export function useFailureText() {
   const { t } = useLingui();
   const errorText = useErrorText();
   const reasonWords = useReasonWords();
@@ -98,36 +99,48 @@ export function PrintToWebhookDialog({
   const print = usePrintLabel(locationId, {
     // Here, not in a `mutate` call: it has to happen when the sheet was closed while sending.
     onSuccess: (_result, sent) => {
-      // Kept now holds the label as printed: its page and lists show the amber tape.
-      markJustPrinted([code]);
+      // Kept now holds the label as printed (a test marks nothing): its page and lists show the
+      // amber tape.
+      if (!sent.test) markJustPrinted([code]);
       if (target.kind === 'thing') void invalidateThing(target.id);
       void invalidateBrowse();
       toast({
-        title: plural(sent.copies ?? 1, {
-          one: '# label sent to the printer',
-          other: '# labels sent to the printer',
-        }),
+        title: sent.test
+          ? plural(sent.copies ?? 1, {
+              one: '# test label sent to the printer',
+              other: '# test labels sent to the printer',
+            })
+          : plural(sent.copies ?? 1, {
+              one: '# label sent to the printer',
+              other: '# labels sent to the printer',
+            }),
         tone: 'ok',
       });
       onOpenChange(false);
     },
   });
   const [copies, setCopies] = useState(1);
+  const [test, setTest] = useState(false);
   const { reset } = print;
 
-  // Each opening starts fresh: one copy, no old failure.
+  // Each opening starts fresh: one copy, a real print, no old failure.
   useEffect(() => {
     if (isOpen) {
       setCopies(1);
+      setTest(false);
       reset();
     }
   }, [isOpen, reset]);
 
-  const send = () => print.mutate({ target: { kind: target.kind, id: target.id }, copies });
+  const send = () =>
+    print.mutate({
+      target: { kind: target.kind, id: target.id },
+      copies,
+      ...(test ? { test } : {}),
+    });
 
   const failure = print.isError ? failureText(print.error) : null;
   const pending = print.isPending;
-  const { locale, digits, region } = usePrefs();
 
   return (
     <Sheet
@@ -142,31 +155,8 @@ export function PrintToWebhookDialog({
           <span aria-hidden="true" className="size-2 flex-none rounded-full bg-ok" />
           <Trans>To the printer</Trans>
         </p>
-        {/* The field formats its own digits: follow the person's digit setting like the rest. */}
-        <I18nProvider locale={formatLocale(locale, digits, region)}>
-          <NumberField
-            value={copies}
-            minValue={1}
-            maxValue={LABEL_WEBHOOK_MAX_COPIES}
-            step={1}
-            isDisabled={pending}
-            onChange={(n) => setCopies(Number.isFinite(n) ? Math.round(n) : 1)}
-            className="flex items-center justify-between gap-3"
-          >
-            <Label className="text-[14px] font-semibold text-ink">
-              <Trans>Copies</Trans>
-            </Label>
-            <Group className="inline-flex items-center rounded-[10px] border border-line bg-surface">
-              <AriaButton slot="decrement" aria-label={t`Fewer`} className={step}>
-                −
-              </AriaButton>
-              <Input className="w-12 bg-transparent text-center text-[16px] font-bold tabular-nums text-ink outline-none" />
-              <AriaButton slot="increment" aria-label={t`More`} className={step}>
-                +
-              </AriaButton>
-            </Group>
-          </NumberField>
-        </I18nProvider>
+        <CopiesField copies={copies} onChange={setCopies} isDisabled={pending} />
+        <TestSwitch isSelected={test} onChange={setTest} isDisabled={pending} />
         {failure ? (
           <div
             role="alert"
@@ -242,6 +232,75 @@ function What({
               <bdi className="[overflow-wrap:anywhere]">{s}</bdi>
             </Fragment>
           ))}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Copies of each label, 1 to 99: a stepper that follows the person's digit setting. */
+export function CopiesField({
+  copies,
+  onChange,
+  isDisabled,
+}: {
+  copies: number;
+  onChange: (copies: number) => void;
+  isDisabled: boolean;
+}) {
+  const { t } = useLingui();
+  const { locale, digits, region } = usePrefs();
+  return (
+    // The field formats its own digits: follow the person's digit setting like the rest.
+    <I18nProvider locale={formatLocale(locale, digits, region)}>
+      <NumberField
+        value={copies}
+        minValue={1}
+        maxValue={LABEL_WEBHOOK_MAX_COPIES}
+        step={1}
+        isDisabled={isDisabled}
+        onChange={(n) => onChange(Number.isFinite(n) ? Math.round(n) : 1)}
+        className="flex items-center justify-between gap-3"
+      >
+        <Label className="text-[14px] font-semibold text-ink">
+          <Trans>Copies</Trans>
+        </Label>
+        <Group className="inline-flex items-center rounded-[10px] border border-line bg-surface">
+          <AriaButton slot="decrement" aria-label={t`Fewer`} className={stepClass}>
+            −
+          </AriaButton>
+          <Input className="w-12 bg-transparent text-center text-[16px] font-bold tabular-nums text-ink outline-none" />
+          <AriaButton slot="increment" aria-label={t`More`} className={stepClass}>
+            +
+          </AriaButton>
+        </Group>
+      </NumberField>
+    </I18nProvider>
+  );
+}
+
+/**
+ * "Send as test": the same label (or labels), marked as a test for the receiver, which simulates
+ * instead of printing; nothing is marked as printed here. Off by default, every time the sheet
+ * opens.
+ */
+export function TestSwitch({
+  isSelected,
+  onChange,
+  isDisabled,
+}: {
+  isSelected: boolean;
+  onChange: (on: boolean) => void;
+  isDisabled: boolean;
+}) {
+  return (
+    <div className="grid gap-0.5">
+      <Switch isSelected={isSelected} onChange={onChange} isDisabled={isDisabled}>
+        <Trans>Send as test</Trans>
+      </Switch>
+      {isSelected ? (
+        <p className="m-0 ps-[3.25rem] text-small text-ink-2">
+          <Trans>The printer gets it marked as a test. Nothing is marked as printed.</Trans>
         </p>
       ) : null}
     </div>

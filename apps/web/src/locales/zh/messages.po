@@ -22260,3 +22260,89 @@ msgstr "已保存的密钥将被移除"
 #: src/components/label-webhook/connection-settings.tsx
 msgid "The saved webhook can't be read, either because it no longer matches its sealed copy or because this server's secret key changed, so Print can't send. Fill it in again and save to repair it, or remove it. The saved secret and parameters are not kept: enter them again."
 msgstr "无法读取已保存的 Webhook，原因可能是它与其密封副本不再一致，或是此服务器的密钥已更改，因此“打印”无法发送。请重新填写并保存以修复，或将其移除。已保存的密钥和参数不会保留：请重新输入。"
+
+#. placeholder {0}: targets.length
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# label} other {# labels}}"
+msgstr "{0, plural, one {# 张标签} other {# 张标签}}"
+
+#. placeholder {0}: listing.data.more
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# more isn't listed: print these first, then open this sheet again} other {# more aren't listed: print these first, then open this sheet again}}"
+msgstr "{0, plural, one {还有 # 张不在列表中：请先打印这些，再重新打开此页} other {还有 # 张不在列表中：请先打印这些，再重新打开此页}}"
+
+#. placeholder {0}: sent.length
+#: src/components/label-webhook/print-dialog.tsx
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# test label sent to the printer} other {# test labels sent to the printer}}"
+msgstr "{0, plural, one {已向打印机发送 # 张测试标签} other {已向打印机发送 # 张测试标签}}"
+
+#. placeholder {0}: listing.data.pending
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{0, plural, one {# thing has no ID yet and is left out} other {# things have no ID yet and are left out}}"
+msgstr "{0, plural, one {# 件物品还没有 ID，已跳过} other {# 件物品还没有 ID，已跳过}}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{takenText} of {totalText} printed"
+msgstr "已打印 {takenText}/{totalText}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "{takenText} of {totalText} sent as a test"
+msgstr "已作为测试发送 {takenText}/{totalText}"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Everything inside"
+msgstr "里面的所有内容"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "How far"
+msgstr "范围"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Its ID is still being made."
+msgstr "它的 ID 仍在生成中。"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not found, or not yours to print."
+msgstr "找不到，或你无权打印它。"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not printed yet"
+msgstr "尚未打印"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Not tried: an earlier label could not be sent."
+msgstr "未尝试：前一张标签没有发送成功。"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Only what lies here"
+msgstr "仅这里的内容"
+
+#: src/components/label-webhook/print-dialog.tsx
+msgid "Send as test"
+msgstr "作为测试发送"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Send the unprinted again"
+msgstr "重新发送未打印的"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "The labels weren't sent"
+msgstr "标签没有发送"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "The list couldn't be read. Close this and try again."
+msgstr "无法读取列表。请关闭后重试。"
+
+#: src/components/label-webhook/print-dialog.tsx
+msgid "The printer gets it marked as a test. Nothing is marked as printed."
+msgstr "打印机收到的标签会标记为测试。不会有任何内容被标记为已打印。"
+
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "Which labels"
+msgstr "哪些标签"
+
+#: src/components/places/compartments.tsx
+#: src/components/label-webhook/print-many-dialog.tsx
+msgid "With the label of {unit}"
+msgstr "包含 {unit} 的标签"
