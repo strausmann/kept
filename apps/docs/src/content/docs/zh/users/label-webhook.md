@@ -182,14 +182,14 @@ description: "把标签发送到你自己的打印服务，而不是在浏览器
 - 家具各隔间的**打印它们的标签**。家具自己的标签排在最前，可用开关去掉。
 - 空间或箱子上的**为这里的所有物品生成标签**：选择**哪些**标签（尚未打印的，或全部）、**到多深**（只含就放在这里的，或里面的一切，包括空间），以及是否先打印空间或箱子自己的标签。
 
-打印页在发送前会说明标签数量，并接受份数（1 到 99，对每张标签）和**作为测试发送**。然后 Kept 会**为每张标签发送一个请求**，依次按显示的顺序发送：每个请求恰好就是该标签单张打印所发送的内容，外加它的 `job`。一次打印的所有请求共用任务的 `id`；`index` 从 1 开始计数，`total` 是任务中的标签数。需要把标签排到一张纸上的接收方可以收集同一任务的标签。超过 100 张标签的打印会分成同一任务的多次调用。
+打印页在发送前会说明标签数量，并接受份数（1 到 99，对每张标签）和**作为测试发送**。**打印**会在服务器上创建**一个打印任务**，最多 500 张标签，并立即应答；打印页显示进度（“已发送 12/40”），你可以把它关掉：标签仍会继续发出。服务器在创建任务时以你的身份检查每张标签，然后**为每张标签发送一个请求**，依次按显示的顺序发送：每个请求恰好就是该标签单张打印所发送的内容，外加它的 `job`。同一任务的所有请求共用任务的 `id`；`index` 在会发送的标签中从 1 开始计数，`total` 是它们的数量，所以需要把标签排到一张纸上的接收方可以收集同一任务的标签，而不会等一张永远不会来的标签。每个地点每分钟 300 张标签时，任务会**放慢**并等到下一分钟，而不是失败，所以较长的任务可能要几分钟。
 
 哪台打印机处理哪张标签，由你的接收方根据内容决定：`kind`（容器、物品、空间）、`details.place_kind` 和 `details.compartment_of`（一个置物架及其隔间），或 `params` 中的任何内容。Kept 每个空间只有一个 Webhook，而不是每台打印机一个。
 
 - **接收方拒绝的标签**（HTTP 错误）不会阻止其他标签。
 - **根本无法发送的标签**（没有连接、未及时响应、私有地址）会让其余标签停止：它们不会被尝试，因为会遇到同样的问题。
-- 用户看不到的标签，或还没有短 ID 的标签不会发送；其他的照常发送。
-- 接收方接受的每张标签都会被标记为已打印（测试除外）并记入审计，每张标签一条历史记录。
+- 用户看不到的标签、在回收站或属于其他地点的标签，以及还没有短 ID 的物品不会发送，也不会编号；其他的照常发送。它们会立刻出现在任务的应答里。测试时，没有短 ID 的空间同样不会发送：测试不改变任何东西，所以不会给它分配。
+- 接收方接受的每张标签在发出后立即被标记为已打印（测试除外）并记入审计，每张标签一条历史记录。没有短 ID 的空间会在其标签发送时获得一个。
 
 如果有些标签未被接受，打印页会保持打开并显示“已打印 7/10”，列出未打印的标签及原因。**重新发送未打印的**恰好发送那些标签，作为一次新的打印。**改在浏览器中打印**会用同一份列表打开批量打印页；它每批只打印一种类型，所以空间的内容会以其中的物品形式传过去。
 
@@ -233,15 +233,27 @@ Content-Type: application/json
   "copies": 1 }
 ```
 
-1 到 100 个目标，所有目标使用相同的 `copies`（以及可选的 `test`）。列表更长时，请分多次调用，并在每次调用中发送同一个 `job`：`{"id": "<你生成的 uuid>", "offset": <已发送的标签数>, "total": <整个任务的标签数>}`；没有 `job` 时，该调用本身就是一个任务。响应始终是 `200`，按顺序给出每个目标的结果：
+1 到 500 个目标，按打印顺序，所有目标使用相同的 `copies`（以及可选的 `test`）。可以用 `source` 代替 `targets`，由服务器自己列出：`{"type": "contents", "root": {"kind": "place", "id": "<id>"}, "which": "unprinted", "depth": "all", "self": false}`（**为这里所有物品贴标签**所打印的内容；`root.kind` 是 `place` 或 `container`），或 `{"type": "compartments", "placeId": "<id>", "self": true}`（一件家具的各隔间，按编号顺序；带 `self` 时先打印它自己的标签）。调用会以调用者身份检查每个目标，创建任务并立即返回 `202`；调用本身不会发送任何东西：
 
 ```json
-{ "job": { "id": "…", "total": 2 },
-  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
-               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+{ "printJobId": "…", "total": 1,
+  "notSendable": [ { "kind": "place", "id": "…", "status": "failed", "error": "not_found" } ] }
 ```
 
-`status` 为 `sent`、`rejected`（你的接收方返回了 HTTP 错误）、`failed`（未发送：`error` 为 `not_found`、`label_code_pending`、`timeout`、`network`、`private_address` 或 `redirect_refused`）或 `skipped`（未尝试，前面的某张标签无法发送）。还没有短 ID 的空间会被分配一个。`Idempotency-Key` 覆盖整个调用，每张标签的 `Kept-Delivery` 由它派生。放不进当前分钟剩余 300 张额度的调用会被整体拒绝，返回 `429`，且不会发送任何内容。令牌不能列出某个空间的内容会打印哪些标签：这是应用自己的功能。
+`total` 是任务将发送的标签数；`notSendable` 列出它永远不会发送的目标：`failed`（`not_found` 或 `label_code_pending`），或 `skipped`（`needs_label_code`，即对没有短 ID 的空间做测试）。它们不会被编号。超过 500 张标签会得到 `400`。`Idempotency-Key` 覆盖整个调用：同一个键会返回同一个任务（`Idempotent-Replayed: true`），且不会重复发送任何东西。用下面的调用跟踪任务：
+
+```
+GET /api/v1/locations/<location id>/label-webhook/print-jobs/<printJobId>
+```
+
+```json
+{ "id": "…", "status": "running", "test": false, "copies": 1, "total": 40, "processed": 12,
+  "results": [ { "kind": "thing", "id": "…", "index": 1, "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "index": 2, "status": "rejected", "receiverStatus": 500, "error": "http_500" } ],
+  "error": null, "createdAt": "…", "finishedAt": null }
+```
+
+任务的 `status` 为 `queued`、`running`、`done` 或 `failed`（`error` 说明原因，例如 `webhook_unusable`）。`results` 按请求顺序为每个目标给出一项：`status` 为 `pending`、`sending`、`sent`、`rejected`（你的接收方返回了 HTTP 错误）、`failed`（未发送：`error` 为 `not_found`、`label_code_pending`、`timeout`、`network`、`private_address` 或 `redirect_refused`）或 `skipped`（未尝试：前一张标签无法发送，或 `needs_label_code`）；`index` 是标签在任务中的编号，`shortCode` 是空间刚获得的代码。`processed` 统计已处理的标签数。每张标签的 `Kept-Delivery` 由该键派生。如果 Kept 重启，任务会从第一张尚无结果的标签继续；当时正在发送的那张可能以相同的 `Kept-Delivery` 再发一次，丢弃已接收投递的接收方只会打印一次。读取任务需要读权限，创建任务需要写权限，并且只有该地点的成员能看到它。令牌不能列出某个空间的内容会打印什么：那是应用的事。
 
 ## 你自己网络中的地址
 

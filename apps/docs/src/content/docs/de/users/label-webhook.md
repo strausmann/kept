@@ -182,14 +182,14 @@ Mit einem Etiketten-Webhook senden auch die Stellen, an denen mehr als ein Etike
 - **Ihre Etiketten drucken** bei den Fächern eines Möbelstücks. Das Etikett des Möbelstücks kommt zuerst, ein Schalter lässt es weg.
 - **Alles hier etikettieren** bei einem Ort oder einer Kiste: Wähle, **welche** Etiketten (noch nicht gedruckte oder alle), **wie weit** (nur, was direkt dort liegt, oder alles darin, auch Orte) und ob das Etikett des Ortes oder der Kiste selbst zuerst kommt.
 
-Das Blatt nennt die Anzahl der Etiketten, bevor es sendet, und nimmt die Kopien (1 bis 99, für jedes Etikett) sowie **Als Test senden**. Kept sendet dann **eine Anfrage pro Etikett**, nacheinander, in der angezeigten Reihenfolge: Jede ist genau das, was ein einzelner Druck dieses Etiketts sendet, plus ihr `job`. Alle Anfragen eines Drucks teilen die `id` des Auftrags; `index` zählt ab 1, `total` ist die Zahl der Etiketten des Auftrags. Ein Empfänger, der einen Bogen füllt, kann die Etiketten eines Auftrags sammeln. Ein Druck von mehr als 100 Etiketten geht in mehreren Aufrufen desselben Auftrags.
+Das Blatt nennt die Anzahl der Etiketten, bevor es sendet, und nimmt die Kopien (1 bis 99, für jedes Etikett) sowie **Als Test senden**. **Drucken** legt auf dem Server **einen Druckauftrag** an, mit höchstens 500 Etiketten, und antwortet sofort; das Blatt zeigt, wie weit er ist („12 von 40 gesendet“), und du kannst es schließen: Die Etiketten gehen weiter hinaus. Der Server prüft jedes Etikett beim Anlegen des Auftrags, als du, und sendet dann **eine Anfrage pro Etikett**, nacheinander, in der angezeigten Reihenfolge: Jede ist genau das, was ein einzelner Druck dieses Etiketts sendet, plus ihr `job`. Alle Anfragen eines Auftrags teilen die `id` des Auftrags; `index` zählt ab 1 über die gesendeten Etiketten, `total` ist ihre Zahl, sodass ein Empfänger, der einen Bogen füllt, die Etiketten eines Auftrags sammeln kann und nie auf eines wartet, das nicht kommt. Bei 300 Etiketten pro Minute und Standort wird der Auftrag **langsamer** und wartet auf die nächste Minute, statt zu scheitern; ein langer Auftrag kann deshalb ein paar Minuten dauern.
 
 Welcher Drucker welches Etikett nimmt, entscheidet dein Empfänger anhand der Nutzdaten: `kind` (Behälter, Gegenstand, Ort), `details.place_kind` und `details.compartment_of` (ein Regal, seine Fächer) oder alles in `params`. Kept hat einen Webhook pro Standort, nicht einen pro Drucker.
 
 - **Ein Etikett, das der Empfänger ablehnt** (ein HTTP-Fehler), hält die anderen nicht auf.
 - **Ein Etikett, das gar nicht gesendet werden kann** (keine Verbindung, keine rechtzeitige Antwort, eine private Adresse), stoppt den Rest: Er wird nicht versucht, weil er dasselbe erleben würde.
-- Ein Etikett, das die Person nicht sehen darf oder das noch keine Kurz-ID hat, wird nicht gesendet; die anderen schon.
-- Jedes Etikett, das der Empfänger angenommen hat, wird als gedruckt markiert (nicht bei einem Test) und protokolliert, eine Verlaufszeile je Etikett.
+- Ein Etikett, das die Person nicht sehen darf, eines im Papierkorb oder an einem anderen Standort und ein Gegenstand ohne Kurz-ID werden nicht gesendet und nicht nummeriert; die anderen schon. Sie stehen sofort in der Antwort auf den Auftrag. Bei einem Test wird auch ein Ort ohne Kurz-ID nicht gesendet: Ein Test ändert nichts, deshalb vergibt er keine.
+- Jedes Etikett, das der Empfänger angenommen hat, wird gleich danach als gedruckt markiert (nicht bei einem Test) und protokolliert, eine Verlaufszeile je Etikett. Ein Ort ohne Kurz-ID bekommt eine, wenn sein Etikett gesendet wird.
 
 Wurden einige Etiketten nicht angenommen, bleibt das Blatt offen und sagt „7 von 10 gedruckt“, mit den nicht gedruckten und warum. **Nicht gedruckte erneut senden** sendet genau diese, als neuen Druck. **Stattdessen im Browser drucken** öffnet den Stapel-Editor mit derselben Liste; er druckt pro Stapel eine Art, deshalb gehen die Inhalte eines Ortes dorthin als seine Gegenstände.
 
@@ -233,15 +233,27 @@ Content-Type: application/json
   "copies": 1 }
 ```
 
-Ein bis 100 Ziele, dieselben `copies` (und optional `test`) für alle. Bei einer längeren Liste mach mehrere Aufrufe und sende in jedem dasselbe `job`: `{"id": "<eine UUID von dir>", "offset": <schon gesendete Etiketten>, "total": <Etiketten im ganzen Auftrag>}`; ohne `job` ist der Aufruf ein eigener Auftrag. Die Antwort ist immer `200` mit einem Ergebnis je Ziel, in der Reihenfolge:
+Ein bis 500 Ziele, in der Reihenfolge des Drucks, dieselben `copies` (und optional `test`) für alle. Statt `targets` kannst du eine `source` nennen, die der Server selbst auflistet: `{"type": "contents", "root": {"kind": "place", "id": "<id>"}, "which": "unprinted", "depth": "all", "self": false}` (was **Alles hier etikettieren** druckt; `root.kind` ist `place` oder `container`) oder `{"type": "compartments", "placeId": "<id>", "self": true}` (die Fächer eines Möbelstücks in Zählreihenfolge, mit `self` zuerst sein eigenes Etikett). Der Aufruf prüft jedes Ziel als Aufrufer, legt den Auftrag an und antwortet sofort mit `202`; aus dem Aufruf wird nichts gesendet:
 
 ```json
-{ "job": { "id": "…", "total": 2 },
-  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
-               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+{ "printJobId": "…", "total": 1,
+  "notSendable": [ { "kind": "place", "id": "…", "status": "failed", "error": "not_found" } ] }
 ```
 
-`status` ist `sent`, `rejected` (dein Empfänger antwortete mit einem HTTP-Fehler), `failed` (nicht gesendet: `error` ist `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` oder `redirect_refused`) oder `skipped` (nicht versucht, ein früheres Etikett konnte nicht gesendet werden). Ein Ort ohne Kurz-ID bekommt eine. Der `Idempotency-Key` gilt für den ganzen Aufruf, und die `Kept-Delivery` jedes Etiketts wird daraus abgeleitet. Ein Aufruf, der nicht in die Reste der 300 Etiketten der Minute passt, wird ganz mit `429` abgewiesen, bevor etwas gesendet wird. Ein Token kann nicht auflisten, was der Inhalt eines Ortes drucken würde: Das ist der App vorbehalten.
+`total` ist die Zahl der Etiketten, die der Auftrag sendet; `notSendable` nennt die Ziele, die er nie sendet: `failed` mit `not_found` oder `label_code_pending`, oder `skipped` mit `needs_label_code` (ein Test eines Ortes ohne Kurz-ID). Sie werden nie nummeriert. Mehr als 500 Etiketten ergibt `400`. Der `Idempotency-Key` gilt für den ganzen Aufruf: Derselbe Schlüssel beantwortet mit demselben Auftrag (`Idempotent-Replayed: true`) und sendet nichts doppelt. Den Auftrag verfolgst du mit:
+
+```
+GET /api/v1/locations/<location id>/label-webhook/print-jobs/<printJobId>
+```
+
+```json
+{ "id": "…", "status": "running", "test": false, "copies": 1, "total": 40, "processed": 12,
+  "results": [ { "kind": "thing", "id": "…", "index": 1, "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "index": 2, "status": "rejected", "receiverStatus": 500, "error": "http_500" } ],
+  "error": null, "createdAt": "…", "finishedAt": null }
+```
+
+Der `status` des Auftrags ist `queued`, `running`, `done` oder `failed` (`error` sagt warum, etwa `webhook_unusable`). `results` hat je Ziel einen Eintrag, in der erfragten Reihenfolge: `status` ist `pending`, `sending`, `sent`, `rejected` (dein Empfänger antwortete mit einem HTTP-Fehler), `failed` (nicht gesendet: `error` ist `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` oder `redirect_refused`) oder `skipped` (nicht versucht: ein früheres Etikett konnte nicht gesendet werden, oder `needs_label_code`); `index` ist die Nummer des Etiketts im Auftrag, `shortCode` der Code, den ein Ort bekam. `processed` zählt die erledigten Etiketten. Die `Kept-Delivery` jedes Etiketts wird aus dem Schlüssel abgeleitet. Startet Kept neu, macht der Auftrag beim ersten Etikett ohne Antwort weiter; eines, das in dem Moment gesendet wurde, kann ein zweites Mal mit derselben `Kept-Delivery` hinausgehen, die ein Empfänger, der eine schon angenommene Lieferung verwirft, einmal druckt. Einen Auftrag zu lesen braucht Lesezugriff, ihn anzulegen Schreibzugriff, und nur Mitglieder des Standorts sehen ihn. Ein Token kann nicht auflisten, was der Inhalt eines Ortes drucken würde: Das ist der App vorbehalten.
 
 ## Adressen in deinem eigenen Netzwerk
 

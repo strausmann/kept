@@ -182,14 +182,14 @@ Với webhook nhãn, những nơi in nhiều hơn một nhãn cũng gửi đến
 - **In nhãn của chúng** trên các ngăn của một món nội thất. Nhãn của chính món nội thất đứng đầu, một công tắc có thể bỏ nó.
 - **Dán nhãn cho mọi thứ ở đây** trên một nơi hoặc một hộp: chọn **nhãn nào** (chưa in, hoặc tất cả), **đến đâu** (chỉ những gì nằm ngay đó, hoặc mọi thứ bên trong, kể cả các nơi) và nhãn của chính nơi hoặc hộp có đứng đầu không.
 
-Bảng cho biết số nhãn trước khi gửi, và nhận số bản (từ 1 đến 99, cho mỗi nhãn) cùng **Gửi thử**. Kept sau đó gửi **một yêu cầu cho mỗi nhãn**, lần lượt, theo thứ tự hiển thị: mỗi yêu cầu đúng bằng những gì một lần in đơn của nhãn đó gửi, cộng thêm `job` của nó. Mọi yêu cầu của một lần in dùng chung `id` của lượt in; `index` đếm từ 1 và `total` là số nhãn của lượt in. Bên nhận đang xếp nhãn vào một tờ có thể gom các nhãn của một lượt in. Một lần in hơn 100 nhãn đi qua nhiều lệnh gọi của cùng một lượt in.
+Bảng cho biết số nhãn trước khi gửi, và nhận số bản (từ 1 đến 99, cho mỗi nhãn) cùng **Gửi thử**. **In** tạo trên máy chủ **một lượt in** gồm tối đa 500 nhãn và trả lời ngay; bảng cho biết đã đến đâu («đã gửi 12 trên 40») và bạn có thể đóng nó: các nhãn vẫn tiếp tục được gửi đi. Máy chủ kiểm tra từng nhãn khi tạo lượt in, với tư cách của bạn, rồi gửi **một yêu cầu cho mỗi nhãn**, lần lượt, theo thứ tự hiển thị: mỗi yêu cầu đúng bằng những gì một lần in đơn của nhãn đó gửi, cộng thêm `job` của nó. Mọi yêu cầu của một lượt in dùng chung `id` của lượt in; `index` đếm từ 1 trên các nhãn được gửi và `total` là số lượng của chúng, nên bên nhận đang xếp nhãn vào một tờ có thể gom các nhãn của một lượt in mà không bao giờ phải chờ một nhãn sẽ không đến. Ở mức 300 nhãn mỗi phút cho mỗi địa điểm, lượt in **chậm lại** và đợi phút kế tiếp thay vì thất bại, nên một lượt in dài có thể mất vài phút.
 
 Máy in nào nhận nhãn nào do bên nhận của bạn quyết định, dựa trên nội dung: `kind` (hộp đựng, món đồ, nơi), `details.place_kind` và `details.compartment_of` (một cái kệ, các ngăn của nó) hoặc bất kỳ thứ gì trong `params`. Kept có một webhook cho mỗi địa điểm, không phải một cho mỗi máy in.
 
 - **Một nhãn bị bên nhận từ chối** (lỗi HTTP) không làm dừng các nhãn khác.
 - **Một nhãn hoàn toàn không gửi được** (không có kết nối, không trả lời kịp, địa chỉ riêng tư) làm dừng phần còn lại: chúng không được thử, vì sẽ gặp đúng điều đó.
-- Một nhãn mà người dùng không được xem, hoặc chưa có ID ngắn, sẽ không được gửi; các nhãn khác vẫn được gửi.
-- Mỗi nhãn bên nhận đã nhận được đánh dấu là đã in (trừ khi là thử) và được ghi lại, mỗi nhãn một dòng lịch sử.
+- Một nhãn mà người dùng không được xem, một nhãn trong thùng rác hoặc ở địa điểm khác, và một món đồ chưa có ID ngắn sẽ không được gửi và không được đánh số; các nhãn khác vẫn được gửi. Chúng được nêu ngay trong câu trả lời của lượt in. Khi thử, một nơi chưa có ID ngắn cũng không được gửi: một lần thử không thay đổi gì nên không cấp ID.
+- Mỗi nhãn bên nhận đã nhận được đánh dấu là đã in (trừ khi là thử) và được ghi lại ngay sau khi gửi, mỗi nhãn một dòng lịch sử. Một nơi chưa có ID ngắn được cấp một ID khi nhãn của nó được gửi.
 
 Khi có nhãn chưa được nhận, bảng vẫn mở và cho biết «Đã in 7 trên 10», kèm những nhãn chưa in và lý do. **Gửi lại những nhãn chưa in** gửi đúng những nhãn đó, như một lần in mới. **In trong trình duyệt** mở trình tạo tờ nhãn với cùng danh sách; nó in một loại mỗi đợt, nên nội dung của một nơi được chuyển sang đó dưới dạng các món đồ của nó.
 
@@ -233,15 +233,27 @@ Content-Type: application/json
   "copies": 1 }
 ```
 
-Từ 1 đến 100 đích, cùng `copies` (và tùy chọn `test`) cho tất cả. Với danh sách dài hơn, hãy gọi nhiều lần và gửi cùng một `job` trong mỗi lần: `{"id": "<một uuid bạn tạo>", "offset": <số nhãn đã gửi>, "total": <số nhãn của cả lượt in>}`; không có `job` thì lệnh gọi là một lượt in riêng. Phản hồi luôn là `200` kèm kết quả cho từng đích, theo thứ tự:
+Từ 1 đến 500 đích, theo thứ tự in, cùng `copies` (và tùy chọn `test`) cho tất cả. Thay cho `targets`, bạn có thể nêu một `source` mà máy chủ tự liệt kê: `{"type": "contents", "root": {"kind": "place", "id": "<id>"}, "which": "unprinted", "depth": "all", "self": false}` (những gì **Dán nhãn mọi thứ ở đây** in; `root.kind` là `place` hoặc `container`) hoặc `{"type": "compartments", "placeId": "<id>", "self": true}` (các ngăn của một món đồ nội thất theo thứ tự đánh số, với `self` thì nhãn của chính nó đứng đầu). Lệnh gọi kiểm tra từng đích với tư cách người gọi, tạo lượt in và trả lời ngay `202`; không có gì được gửi từ lệnh gọi:
 
 ```json
-{ "job": { "id": "…", "total": 2 },
-  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
-               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+{ "printJobId": "…", "total": 1,
+  "notSendable": [ { "kind": "place", "id": "…", "status": "failed", "error": "not_found" } ] }
 ```
 
-`status` là `sent`, `rejected` (bên nhận của bạn trả lời bằng lỗi HTTP), `failed` (không gửi được: `error` là `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` hoặc `redirect_refused`) hoặc `skipped` (không được thử, một nhãn trước đó không gửi được). Một nơi chưa có ID ngắn sẽ được cấp một ID. `Idempotency-Key` bao trùm cả lệnh gọi, và `Kept-Delivery` của mỗi nhãn được suy ra từ nó. Một lệnh gọi không vừa với phần còn lại của 300 nhãn mỗi phút sẽ bị từ chối toàn bộ, `429`, trước khi gửi bất cứ thứ gì. Token không thể liệt kê những gì nội dung của một nơi sẽ in: việc đó thuộc về ứng dụng.
+`total` là số nhãn mà lượt in sẽ gửi; `notSendable` nêu những đích nó sẽ không bao giờ gửi: `failed` với `not_found` hoặc `label_code_pending`, hoặc `skipped` với `needs_label_code` (thử một nơi chưa có ID ngắn). Chúng không bao giờ được đánh số. Hơn 500 nhãn là `400`. `Idempotency-Key` bao trùm cả lệnh gọi: cùng khóa sẽ trả về cùng lượt in (`Idempotent-Replayed: true`) và không gửi gì hai lần. Theo dõi lượt in bằng:
+
+```
+GET /api/v1/locations/<location id>/label-webhook/print-jobs/<printJobId>
+```
+
+```json
+{ "id": "…", "status": "running", "test": false, "copies": 1, "total": 40, "processed": 12,
+  "results": [ { "kind": "thing", "id": "…", "index": 1, "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "index": 2, "status": "rejected", "receiverStatus": 500, "error": "http_500" } ],
+  "error": null, "createdAt": "…", "finishedAt": null }
+```
+
+`status` của lượt in là `queued`, `running`, `done` hoặc `failed` (`error` cho biết lý do, ví dụ `webhook_unusable`). `results` có một mục cho mỗi đích, theo thứ tự đã yêu cầu: `status` là `pending`, `sending`, `sent`, `rejected` (bên nhận của bạn trả lời bằng lỗi HTTP), `failed` (không gửi được: `error` là `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` hoặc `redirect_refused`) hoặc `skipped` (không thử: một nhãn trước đó không gửi được, hoặc `needs_label_code`); `index` là số thứ tự của nhãn trong lượt in và `shortCode` là mã mà một nơi vừa được cấp. `processed` đếm các nhãn đã xử lý. `Kept-Delivery` của mỗi nhãn được suy ra từ khóa. Nếu Kept khởi động lại, lượt in tiếp tục từ nhãn đầu tiên chưa có phản hồi; nhãn đang được gửi lúc đó có thể được gửi lần thứ hai với cùng `Kept-Delivery`, và bên nhận bỏ qua lần giao đã nhận sẽ chỉ in một lần. Đọc một lượt in cần quyền đọc, tạo cần quyền ghi, và chỉ thành viên của địa điểm mới thấy nó. Token không thể liệt kê những gì nội dung của một nơi sẽ in: việc đó của ứng dụng.
 
 ## Địa chỉ trên mạng của riêng bạn
 

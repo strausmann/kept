@@ -182,14 +182,14 @@ Con un webhook de etiquetas, los lugares que imprimen más de una etiqueta tambi
 - **Imprimir sus etiquetas** en los compartimentos de un mueble. La etiqueta del mueble va primero, un interruptor la deja fuera.
 - **Etiqueta todo aquí** en un lugar o una caja: elige **cuáles** (aún sin imprimir, o todas), **hasta dónde** (solo lo que está ahí, o todo lo que contiene, lugares incluidos) y si la etiqueta del propio lugar o caja va primero.
 
-La hoja dice cuántas etiquetas antes de enviar, y toma las copias (de 1 a 99, para cada etiqueta) y **Enviar como prueba**. Kept envía entonces **una petición por etiqueta**, una tras otra, en el orden mostrado: cada una es exactamente lo que envía una impresión suelta de esa etiqueta, más su `job`. Todas las peticiones de una impresión comparten el `id` del trabajo; `index` cuenta desde 1 y `total` es el número de etiquetas del trabajo. Un receptor que llena una hoja puede reunir las etiquetas de un trabajo. Una impresión de más de 100 etiquetas va en varias llamadas del mismo trabajo.
+La hoja dice cuántas etiquetas antes de enviar, y toma las copias (de 1 a 99, para cada etiqueta) y **Enviar como prueba**. **Imprimir** crea en el servidor **un trabajo de impresión** de como máximo 500 etiquetas y responde al instante; la hoja muestra cuánto lleva («12 de 40 enviadas») y puedes cerrarla: las etiquetas siguen saliendo. El servidor comprueba cada etiqueta al crear el trabajo, como tú, y luego envía **una petición por etiqueta**, una tras otra, en el orden mostrado: cada una es exactamente lo que envía una impresión suelta de esa etiqueta, más su `job`. Todas las peticiones de un trabajo comparten el `id` del trabajo; `index` cuenta desde 1 sobre las etiquetas que se envían y `total` es su número, así que un receptor que llena una hoja puede reunir las etiquetas de un trabajo y nunca espera una que no va a llegar. Con 300 etiquetas por minuto y ubicación el trabajo **se frena** y espera al minuto siguiente en lugar de fallar, así que un trabajo largo puede tardar unos minutos.
 
 Qué impresora toma qué etiqueta lo decide tu receptor, a partir del contenido: `kind` (contenedor, objeto, lugar), `details.place_kind` y `details.compartment_of` (una estantería, sus compartimentos) o cualquier cosa de `params`. Kept tiene un webhook por ubicación, no uno por impresora.
 
 - **Una etiqueta que el receptor rechaza** (un error HTTP) no detiene a las demás.
 - **Una etiqueta que no se puede enviar en absoluto** (sin conexión, sin respuesta a tiempo, una dirección privada) detiene el resto: no se intentan, porque se encontrarían con lo mismo.
-- Una etiqueta que la persona no puede ver, o que aún no tiene ID corto, no se envía; las demás sí.
-- Cada etiqueta que el receptor aceptó se marca como impresa (no en una prueba) y se registra, una fila de historial por etiqueta.
+- Una etiqueta que la persona no puede ver, una de la papelera o de otra ubicación y un objeto que aún no tiene ID corto no se envían ni se numeran; las demás sí. Aparecen al instante en la respuesta del trabajo. En una prueba tampoco se envía un lugar sin ID corto: una prueba no cambia nada, así que no le da uno.
+- Cada etiqueta que el receptor aceptó se marca como impresa (no en una prueba) y se registra justo después de salir, una fila de historial por etiqueta. Un lugar sin ID corto recibe uno cuando se envía su etiqueta.
 
 Si algunas etiquetas no fueron aceptadas, la hoja sigue abierta y dice «7 de 10 impresas», con las que no lo fueron y por qué. **Volver a enviar las no impresas** envía justo esas, como una impresión nueva. **Imprimir en el navegador** abre el generador de hojas con la misma lista; imprime un solo tipo por tanda, así que el contenido de un lugar va allí como sus objetos.
 
@@ -233,15 +233,27 @@ Content-Type: application/json
   "copies": 1 }
 ```
 
-De 1 a 100 destinos, las mismas `copies` (y opcionalmente `test`) para todos. Para una lista más larga, haz varias llamadas y envía el mismo `job` en cada una: `{"id": "<un uuid que crees>", "offset": <etiquetas ya enviadas>, "total": <etiquetas del trabajo entero>}`; sin `job`, la llamada es un trabajo propio. La respuesta es siempre `200` con un resultado por destino, en orden:
+De 1 a 500 destinos, en el orden de impresión, las mismas `copies` (y opcionalmente `test`) para todos. En lugar de `targets` puedes indicar una `source` que el servidor lista por sí mismo: `{"type": "contents", "root": {"kind": "place", "id": "<id>"}, "which": "unprinted", "depth": "all", "self": false}` (lo que imprime **Etiquetar todo aquí**; `root.kind` es `place` o `container`) o `{"type": "compartments", "placeId": "<id>", "self": true}` (los compartimentos de un mueble en orden de numeración, con `self` su propia etiqueta primero). La llamada comprueba cada destino como quien llama, crea el trabajo y responde al instante con `202`; desde la llamada no se envía nada:
 
 ```json
-{ "job": { "id": "…", "total": 2 },
-  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
-               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+{ "printJobId": "…", "total": 1,
+  "notSendable": [ { "kind": "place", "id": "…", "status": "failed", "error": "not_found" } ] }
 ```
 
-`status` es `sent`, `rejected` (tu receptor respondió con un error HTTP), `failed` (no enviada: `error` es `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` o `redirect_refused`) o `skipped` (no se intentó, una etiqueta anterior no pudo enviarse). Un lugar sin ID corto recibe uno. La `Idempotency-Key` cubre toda la llamada y el `Kept-Delivery` de cada etiqueta se deriva de ella. Una llamada que no cabe en lo que queda de las 300 etiquetas del minuto se rechaza entera, `429`, antes de enviar nada. Un token no puede listar lo que imprimiría el contenido de un lugar: eso es de la app.
+`total` es el número de etiquetas que envía el trabajo; `notSendable` nombra los destinos que nunca enviará: `failed` con `not_found` o `label_code_pending`, o `skipped` con `needs_label_code` (una prueba de un lugar sin ID corto). Nunca se numeran. Más de 500 etiquetas da `400`. La `Idempotency-Key` cubre toda la llamada: la misma clave responde con el mismo trabajo (`Idempotent-Replayed: true`) y no envía nada dos veces. Sigue el trabajo con:
+
+```
+GET /api/v1/locations/<location id>/label-webhook/print-jobs/<printJobId>
+```
+
+```json
+{ "id": "…", "status": "running", "test": false, "copies": 1, "total": 40, "processed": 12,
+  "results": [ { "kind": "thing", "id": "…", "index": 1, "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "index": 2, "status": "rejected", "receiverStatus": 500, "error": "http_500" } ],
+  "error": null, "createdAt": "…", "finishedAt": null }
+```
+
+El `status` del trabajo es `queued`, `running`, `done` o `failed` (`error` dice por qué, por ejemplo `webhook_unusable`). `results` tiene una entrada por destino, en el orden pedido: `status` es `pending`, `sending`, `sent`, `rejected` (tu receptor respondió con un error HTTP), `failed` (no enviada: `error` es `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` o `redirect_refused`) o `skipped` (no intentada: una etiqueta anterior no se pudo enviar, o `needs_label_code`); `index` es el número de la etiqueta en el trabajo y `shortCode` el código que recibió un lugar. `processed` cuenta las etiquetas ya tratadas. La `Kept-Delivery` de cada etiqueta se deriva de la clave. Si Kept se reinicia, el trabajo sigue por la primera etiqueta sin respuesta; una que se estaba enviando en ese momento puede salir una segunda vez con la misma `Kept-Delivery`, que un receptor que descarta una entrega ya aceptada imprime una sola vez. Leer un trabajo requiere acceso de lectura, crearlo acceso de escritura, y solo lo ven los miembros de la ubicación. Un token no puede listar lo que imprimiría el contenido de un lugar: eso es de la app.
 
 ## Direcciones en tu propia red
 

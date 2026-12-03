@@ -182,14 +182,14 @@ Avec un webhook d’étiquettes, les endroits qui impriment plus d’une étique
 - **Imprimer leurs étiquettes** sur les compartiments d’un meuble. L’étiquette du meuble vient en premier, un interrupteur la retire.
 - **Tout étiqueter ici** sur un lieu ou une boîte : choisissez **lesquelles** (pas encore imprimées, ou toutes), **jusqu’où** (seulement ce qui est là, ou tout ce qu’il contient, lieux compris) et si l’étiquette du lieu ou de la boîte vient en premier.
 
-La feuille indique le nombre d’étiquettes avant d’envoyer, et prend les copies (1 à 99, pour chaque étiquette) et **Envoyer comme test**. Kept envoie alors **une requête par étiquette**, l’une après l’autre, dans l’ordre affiché : chacune est exactement ce qu’envoie une impression seule de cette étiquette, plus son `job`. Toutes les requêtes d’une impression partagent l’`id` du travail ; `index` compte à partir de 1 et `total` est le nombre d’étiquettes du travail. Un récepteur qui remplit une planche peut ainsi rassembler les étiquettes d’un travail. Une impression de plus de 100 étiquettes se fait en plusieurs appels du même travail.
+La feuille indique le nombre d’étiquettes avant d’envoyer, et prend les copies (1 à 99, pour chaque étiquette) et **Envoyer comme test**. **Imprimer** crée sur le serveur **un travail d’impression** d’au plus 500 étiquettes et répond aussitôt ; la feuille montre où il en est (« 12 sur 40 envoyées ») et vous pouvez la fermer : les étiquettes continuent de partir. Le serveur vérifie chaque étiquette à la création du travail, en tant que vous, puis envoie **une requête par étiquette**, l’une après l’autre, dans l’ordre affiché : chacune est exactement ce qu’envoie une impression seule de cette étiquette, plus son `job`. Toutes les requêtes d’un travail partagent l’`id` du travail ; `index` compte à partir de 1 sur les étiquettes envoyées et `total` est leur nombre, si bien qu’un récepteur qui remplit une planche peut rassembler les étiquettes d’un travail sans jamais en attendre une qui ne viendra pas. À 300 étiquettes par minute et par lieu, le travail **ralentit** et attend la minute suivante au lieu d’échouer ; un long travail peut donc durer quelques minutes.
 
 C’est à votre récepteur de décider quelle imprimante prend quelle étiquette, d’après le contenu : `kind` (conteneur, objet, lieu), `details.place_kind` et `details.compartment_of` (une étagère, ses compartiments) ou tout ce qui est dans `params`. Kept a un webhook par lieu, pas un par imprimante.
 
 - **Une étiquette que le récepteur refuse** (une erreur HTTP) n’arrête pas les autres.
 - **Une étiquette qui ne peut pas être envoyée du tout** (pas de connexion, pas de réponse à temps, une adresse privée) arrête les suivantes : elles ne sont pas tentées, car elles rencontreraient la même chose.
-- Une étiquette que la personne ne peut pas voir, ou qui n’a pas encore d’ID court, n’est pas envoyée ; les autres le sont.
-- Chaque étiquette prise par le récepteur est marquée comme imprimée (pas pour un test) et consignée, une ligne d’historique chacune.
+- Une étiquette que la personne ne peut pas voir, une qui est dans la corbeille ou dans un autre lieu, et un objet qui n’a pas encore d’ID court ne sont ni envoyés ni numérotés ; les autres le sont. Ils sont nommés aussitôt dans la réponse du travail. Dans un test, un lieu sans ID court n’est pas envoyé non plus : un test ne change rien, il n’en donne donc pas.
+- Chaque étiquette prise par le récepteur est marquée comme imprimée (pas pour un test) et consignée juste après son envoi, une ligne d’historique chacune. Un lieu sans ID court en reçoit un quand son étiquette est envoyée.
 
 Si certaines étiquettes n’ont pas été prises, la feuille reste ouverte et indique « 7 sur 10 imprimées », avec celles qui ne l’ont pas été et pourquoi. **Renvoyer celles qui ne sont pas imprimées** envoie exactement celles-ci, comme une nouvelle impression. **Imprimer dans le navigateur à la place** ouvre le générateur de planches avec la même liste ; il imprime un seul type par planche, le contenu d’un lieu y va donc sous forme de ses objets.
 
@@ -233,15 +233,27 @@ Content-Type: application/json
   "copies": 1 }
 ```
 
-De 1 à 100 cibles, les mêmes `copies` (et éventuellement `test`) pour toutes. Pour une liste plus longue, faites plusieurs appels et envoyez le même `job` dans chacun : `{"id": "<un uuid de votre choix>", "offset": <étiquettes déjà envoyées>, "total": <étiquettes du travail entier>}` ; sans `job`, l’appel forme un travail à lui seul. La réponse est toujours `200` avec un résultat par cible, dans l’ordre :
+De 1 à 500 cibles, dans l’ordre d’impression, les mêmes `copies` (et éventuellement `test`) pour toutes. À la place de `targets`, vous pouvez nommer une `source` que le serveur liste lui-même : `{"type": "contents", "root": {"kind": "place", "id": "<id>"}, "which": "unprinted", "depth": "all", "self": false}` (ce qu’imprime **Étiqueter tout ici** ; `root.kind` vaut `place` ou `container`) ou `{"type": "compartments", "placeId": "<id>", "self": true}` (les compartiments d’un meuble dans l’ordre de numérotation, avec `self` sa propre étiquette en premier). L’appel vérifie chaque cible en tant qu’appelant, crée le travail et répond aussitôt `202` ; rien n’est envoyé depuis l’appel :
 
 ```json
-{ "job": { "id": "…", "total": 2 },
-  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
-               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+{ "printJobId": "…", "total": 1,
+  "notSendable": [ { "kind": "place", "id": "…", "status": "failed", "error": "not_found" } ] }
 ```
 
-`status` vaut `sent`, `rejected` (votre récepteur a répondu par une erreur HTTP), `failed` (non envoyée : `error` vaut `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` ou `redirect_refused`) ou `skipped` (non tentée, une étiquette précédente n’a pas pu être envoyée). Un lieu sans ID court en reçoit un. L’`Idempotency-Key` couvre tout l’appel et le `Kept-Delivery` de chaque étiquette en est dérivé. Un appel qui ne tient pas dans ce qui reste des 300 étiquettes de la minute est refusé en entier, `429`, avant tout envoi. Un jeton ne peut pas lister ce que le contenu d’un lieu imprimerait : c’est réservé à l’application.
+`total` est le nombre d’étiquettes que le travail envoie ; `notSendable` nomme les cibles qu’il n’enverra jamais : `failed` avec `not_found` ou `label_code_pending`, ou `skipped` avec `needs_label_code` (un test d’un lieu sans ID court). Elles ne sont jamais numérotées. Plus de 500 étiquettes donne `400`. L’`Idempotency-Key` couvre tout l’appel : la même clé renvoie le même travail (`Idempotent-Replayed: true`) et n’envoie rien deux fois. Suivez le travail avec :
+
+```
+GET /api/v1/locations/<location id>/label-webhook/print-jobs/<printJobId>
+```
+
+```json
+{ "id": "…", "status": "running", "test": false, "copies": 1, "total": 40, "processed": 12,
+  "results": [ { "kind": "thing", "id": "…", "index": 1, "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "index": 2, "status": "rejected", "receiverStatus": 500, "error": "http_500" } ],
+  "error": null, "createdAt": "…", "finishedAt": null }
+```
+
+Le `status` du travail est `queued`, `running`, `done` ou `failed` (`error` dit pourquoi, par exemple `webhook_unusable`). `results` a une entrée par cible, dans l’ordre demandé : `status` vaut `pending`, `sending`, `sent`, `rejected` (votre récepteur a répondu par une erreur HTTP), `failed` (non envoyée : `error` vaut `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` ou `redirect_refused`) ou `skipped` (non tentée : une étiquette précédente n’a pas pu être envoyée, ou `needs_label_code`) ; `index` est le numéro de l’étiquette dans le travail et `shortCode` le code qu’un lieu a reçu. `processed` compte les étiquettes traitées. La `Kept-Delivery` de chaque étiquette est dérivée de la clé. Si Kept redémarre, le travail reprend à la première étiquette sans réponse ; celle qui était en cours d’envoi à ce moment-là peut partir une seconde fois avec la même `Kept-Delivery`, qu’un récepteur qui écarte une livraison déjà prise n’imprime qu’une fois. Lire un travail demande l’accès en lecture, en créer un l’accès en écriture, et seuls les membres du lieu le voient. Un jeton ne peut pas lister ce que le contenu d’un lieu imprimerait : cela revient à l’app.
 
 ## Adresses sur votre propre réseau
 

@@ -225,12 +225,16 @@ With a label webhook, the places that print more than one label send them to it 
   **how far** (only what lies right there, or everything inside, places too) and whether the place's
   or box's own label comes first.
 
-The sheet says how many labels before it sends, and takes the copies (1 to 99, for every label) and
-**Send as test**. Kept then sends **one request per label**, one after another, in the order shown:
-each is exactly what a single print of that label sends, plus its `job`. All requests of one print
-share the job's `id`; `index` counts from 1 and `total` is the number of labels in the job. A receiver
-that fills a sheet can collect the labels of one job. A print of more than 100 labels goes in several
-calls of the same job.
+The sheet says how many labels before it sends, and takes the copies (1 to 99, for every label)
+and **Send as test**. **Print** makes **one print job** on the server, of at most 500 labels, and
+answers at once; the sheet shows how far it is ("12 of 40 sent"), and you can close it: the labels
+keep going out. The server checks every label when the job is made, as you, then sends **one request
+per label**, one after another, in the order shown: each is exactly what a single print of that label
+sends, plus its `job`. All requests of one job share the job's `id`; `index` counts from 1 over the
+labels that are sent and `total` is their number, so a receiver that fills a sheet can collect the
+labels of one job and never waits for one that is not coming. At 300 labels a minute per location the
+job **slows down** and waits for the next minute instead of failing, so a long job can take a few
+minutes.
 
 Which printer takes which label is for your receiver to decide, from the payload: `kind` (a
 container, a thing, a place), `details.place_kind` and `details.compartment_of` (a shelf, its
@@ -239,8 +243,8 @@ compartments), or anything in `params`. Kept has one webhook per location, not o
 - **A label the receiver refuses** (an HTTP error) doesn't stop the others.
 - **A label that can't be sent at all** (no connection, no answer in time, a private address) stops
   the rest: they are not tried, because they would meet the same.
-- A label the person may not see, or that has no short ID yet, is not sent; the others are.
-- Each label the receiver took is marked printed (not for a test) and audited, one history row each.
+- A label the person may not see, one in the trash or in another location, and a thing with no short ID yet are not sent and not numbered; the others are. They are named in the job's answer at once. In a test, a place with no short ID is not sent either: a test changes nothing, so it gives none.
+- Each label the receiver took is marked printed (not for a test) and audited right after it went, one history row each. A place with no short ID is given one when its label is sent.
 
 When some labels were not taken, the sheet stays open and says "7 of 10 printed" with the ones that
 weren't and why. **Send the unprinted again** sends exactly those, as a new print. **Print in browser
@@ -294,24 +298,44 @@ Content-Type: application/json
   "copies": 1 }
 ```
 
-One to 100 targets, the same `copies` (and optionally `test`) for all. For a list longer than 100,
-make several calls and send the same `job` in each: `{"id": "<a uuid you make>", "offset": <labels
-already sent>, "total": <labels in the whole job>}`; without `job` the call is a job of its own. The
-answer is always `200` with a result for each target, in order:
+One to 500 targets, in the order to print, the same `copies` (and optionally `test`) for all. Instead of
+`targets` you can name a `source` the server lists itself: `{"type": "contents", "root": {"kind": "place", "id": "<id>"}, "which": "unprinted", "depth": "all", "self": false}` (what **Label everything here** prints; `root.kind` is `place` or
+`container`) or `{"type": "compartments", "placeId": "<id>", "self": true}` (a piece of furniture's compartments in counting order, its own label first with `self`). The call checks every target as
+the caller, makes the job and answers `202` at once; nothing is sent from the call:
 
 ```json
-{ "job": { "id": "…", "total": 2 },
-  "results": [ { "kind": "thing", "id": "…", "status": "sent", "receiverStatus": 200 },
-               { "kind": "place", "id": "…", "status": "rejected", "receiverStatus": 500, "error": "http_500" } ] }
+{ "printJobId": "…", "total": 1,
+  "notSendable": [ { "kind": "place", "id": "…", "status": "failed", "error": "not_found" } ] }
 ```
 
-`status` is `sent`, `rejected` (your receiver answered with an HTTP error), `failed` (not sent:
-`error` is `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` or
-`redirect_refused`) or `skipped` (not tried, an earlier label could not be sent). A place with no
-short ID yet is given one. The `Idempotency-Key` covers the whole call, and each label's
-`Kept-Delivery` is derived from it. A call that doesn't fit what is left of the minute's 300 labels
-is refused whole, `429`, before anything is sent. A token can't list what a place's contents would
-print: that is the app's.
+`total` is the number of labels the job sends; `notSendable` names the targets it never will: `failed`
+with `not_found` or `label_code_pending`, or `skipped` with `needs_label_code` (a test of a place with
+no short ID). Those are never numbered. More than 500 labels is `400`. The `Idempotency-Key` covers
+the whole call: the same key answers the same job (`Idempotent-Replayed: true`) and sends nothing
+twice. Follow the job with:
+
+```
+GET /api/v1/locations/<location id>/label-webhook/print-jobs/<printJobId>
+```
+
+```json
+{ "id": "…", "status": "running", "test": false, "copies": 1, "total": 40, "processed": 12,
+  "results": [ { "kind": "thing", "id": "…", "index": 1, "status": "sent", "receiverStatus": 200 },
+               { "kind": "place", "id": "…", "index": 2, "status": "rejected", "receiverStatus": 500, "error": "http_500" } ],
+  "error": null, "createdAt": "…", "finishedAt": null }
+```
+
+The job's `status` is `queued`, `running`, `done` or `failed` (`error` says why, for example
+`webhook_unusable`). `results` has one entry per target, in the order asked: `status` is `pending`,
+`sending`, `sent`, `rejected` (your receiver answered with an HTTP error), `failed` (not sent: `error`
+is `not_found`, `label_code_pending`, `timeout`, `network`, `private_address` or `redirect_refused`)
+or `skipped` (not tried: an earlier label could not be sent, or `needs_label_code`); `index` is the
+label's number in the job and `shortCode` the code a place was given. `processed` counts the labels
+dealt with. Each label's `Kept-Delivery` is derived from the key. If Kept restarts, the job carries
+on with the first label it has no answer for; one that was being sent at that moment may go out a
+second time with the same `Kept-Delivery`, which a receiver that drops a delivery it has already
+taken prints once. Reading a job needs read access, creating one write access, and only members of
+the location see it. A token can't list what a place's contents would print: that is the app's.
 
 ## Addresses on your own network
 
