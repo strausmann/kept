@@ -363,7 +363,12 @@ test('with the screen as short as one with the keyboard open, copies and Print s
 // Several labels.
 
 /** What the receiver got, parsed. */
-const bodies = () => rx.got.map((g) => JSON.parse(g.raw) as Record<string, any>);
+type Sent = Record<string, unknown> & {
+  id: string;
+  details: { compartment_of: { name: string } | null };
+  job: { id: string; index: number; total: number };
+};
+const bodies = () => rx.got.map((g) => JSON.parse(g.raw) as Sent);
 
 test('furniture with four compartments: five requests, the furniture first, as one job', async ({
   browser,

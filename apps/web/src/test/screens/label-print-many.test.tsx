@@ -299,7 +299,9 @@ describe('a piece of furniture and its compartments', () => {
     expect(within(dialog).getByText('8 labels')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Print' }));
     await screen.findByText('8 labels sent to the printer');
-    const targets = (mock.lastCall('POST', MANY)?.body as { targets: { id: string }[] }).targets;
+    const targets =
+      (mock.lastCall('POST', MANY)?.body as { targets: { id: string }[] } | undefined)?.targets ??
+      [];
     expect(targets.map((x) => x.id)).toEqual(Array.from({ length: 8 }, (_, i) => cell(i + 1)));
   });
 
@@ -391,7 +393,8 @@ describe('the contents of a place or a box', () => {
     await screen.findByText(/labels sent to the printer/);
     // In the order a shelf is read: the drawer, its box, what is in the box.
     expect(
-      (mock.lastCall('POST', MANY)?.body as { targets: { kind: string; id: string }[] }).targets,
+      (mock.lastCall('POST', MANY)?.body as { targets: { kind: string; id: string }[] } | undefined)
+        ?.targets,
     ).toEqual([
       { kind: 'place', id: P.deskDrawer },
       { kind: 'thing', id: T.cableBox },
