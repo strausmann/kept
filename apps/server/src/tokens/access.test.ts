@@ -88,6 +88,7 @@ describe('token access', () => {
     const url = '/api/v1/locations/:id/label-webhook';
     expect(tokenAccessOf('POST', `${url}/print`)).toBe('write');
     expect(tokenAccessOf('POST', `${url}/print-many`)).toBe('write');
+    expect(tokenAccessOf('GET', `${url}/print-jobs/:jobId`)).toBe('read');
     // Its setup, its status, its test send and the listing of what "print the contents" prints
     // stay the app's, every method.
     for (const method of ['GET', 'HEAD', 'PUT', 'POST', 'PATCH', 'DELETE']) {
@@ -101,6 +102,11 @@ describe('token access', () => {
     const open = real.filter(
       (r) => tokenAccessOf(...(r.split(' ') as [string, string])) !== 'none',
     );
-    expect(open.sort()).toEqual([`POST ${url}/print`, `POST ${url}/print-many`]);
+    expect(open.sort()).toEqual([
+      `GET ${url}/print-jobs/:jobId`,
+      `HEAD ${url}/print-jobs/:jobId`,
+      `POST ${url}/print`,
+      `POST ${url}/print-many`,
+    ]);
   });
 });

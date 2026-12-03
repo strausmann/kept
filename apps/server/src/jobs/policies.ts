@@ -110,6 +110,12 @@ export const JOB_POLICIES = {
   'webhook-fanout': { retryLimit: 2, retryDelay: 10, retryBackoff: true, expireInSeconds: 60 },
   // One delivery, 10 attempts over about 24 hours, as step 4's channel webhook.
   'webhook-deliver': { retryLimit: 9, retryDelay: 113, retryBackoff: true, expireInSeconds: 60 },
+  // kept#624: a print of up to 500 labels to a location's label webhook, one request after
+  // another at 300 a minute (label-webhook/print-worker.ts). A restart carries on at the first
+  // target not recorded, so pg-boss may retry it: three times, 30 s apart. One attempt may run
+  // for half an hour (500 labels, the minute's allowance waited for, and a receiver that answers
+  // slowly), after which pg-boss fails it and, with attempts left, runs it again.
+  'label-print': { retryLimit: 3, retryDelay: 30, retryBackoff: false, expireInSeconds: 1800 },
   // Daily: expired threads and proposals (D23, D22; kept.prune_assistant).
   'assistant-maintenance': MAINTENANCE,
   // D180: mails every active user about one configuration change. Never retried: a retry

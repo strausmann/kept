@@ -155,43 +155,6 @@ export async function reserveInWindow(
   return { allowed: false, retryAfter: Math.max(1, Math.ceil(row.retry_after ?? 1)) };
 }
 
-// The same fixed window, reserving `cost` uses at once (a label webhook's print of several labels,
-// kept#624): all of them fit under `max` or none is taken. `count` never passes `max`, so a
-// refused request changes nothing. $4 is the cost, at most `max` (the caller bounds it).
-const RESERVE_MANY_SQL = `
-INSERT INTO auth.sign_in_failures AS f (key, window_start, count, last_failure_at)
-VALUES ($1, now(), $4::int, now())
-ON CONFLICT (key) DO UPDATE SET
-  count = CASE WHEN ${lapsed('f')} THEN $4::int
-               WHEN f.count + $4::int <= $3 THEN f.count + $4::int
-               ELSE f.count END,
-  last_failure_at = CASE WHEN ${lapsed('f')} OR f.count + $4::int <= $3 THEN now()
-                         ELSE f.last_failure_at END,
-  window_start = CASE WHEN ${lapsed('f')} THEN now() ELSE f.window_start END
-RETURNING
-  (old.key IS NULL OR ${lapsed('old')} OR old.count + $4::int <= $3) AS reserved,
-  extract(epoch FROM old.window_start + make_interval(secs => $2) - now())::float8 AS retry_after`;
-
-/** Reserves `cost` of `max` uses of `key` in a fixed window of `windowSeconds`, all or nothing.
- * Atomic, like reserveInWindow(); a refused request is not counted. A `cost` above `max` can
- * never fit and is refused without touching the key. */
-export async function reserveManyInWindow(
-  pool: pg.Pool,
-  key: string,
-  max: number,
-  windowSeconds: number,
-  cost: number,
-): Promise<LimiterDecision> {
-  if (cost > max) return { allowed: false, retryAfter: windowSeconds };
-  const { rows } = await pool.query<{ reserved: boolean; retry_after: number | null }>(
-    RESERVE_MANY_SQL,
-    [key, windowSeconds, max, cost],
-  );
-  const row = rows[0];
-  if (!row || row.reserved) return { allowed: true };
-  return { allowed: false, retryAfter: Math.max(1, Math.ceil(row.retry_after ?? 1)) };
-}
-
 /** Mailed links per account, counted per (address, client IP) (security review M4), so
  * nobody elsewhere can use up someone's allowance and block their sign-in. */
 export const MAIL_LINKS_PER_HOUR = 3;

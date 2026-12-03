@@ -45,7 +45,9 @@ import { targetRoutes } from './targets.js';
 // Using it (every member with `labels.use`; module `labels`):
 // GET    /api/v1/locations/:id/label-webhook/status   → {configured}  (no address, no header name)
 // POST   /api/v1/locations/:id/label-webhook/print    {target: {kind, id}, copies?, test?} → {ok, status}
-// POST   /api/v1/locations/:id/label-webhook/print-many  (print-many.ts) one request per target
+// POST   /api/v1/locations/:id/label-webhook/print-many  (print-many.ts) a print job, 202; one
+//        request per target, sent by the `label-print` job (print-worker.ts)
+// GET    /api/v1/locations/:id/label-webhook/print-jobs/:jobId  what became of each target
 // GET    /api/v1/locations/:id/label-webhook/targets  (targets.ts) what "print the contents" prints
 //
 // - Only url is required. `secret` omitted (or an empty field) keeps the saved one, `null` clears

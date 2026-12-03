@@ -1,6 +1,7 @@
 import { assistantJobs } from '../assistant/turn-job.js';
 import { embedBackfillJobs } from '../embeddings/backfill.js';
 import { embedThingJobs } from '../embeddings/job.js';
+import { labelPrintJobs } from '../label-webhook/print-worker.js';
 import { transparencyJobs } from '../notices/transparency.js';
 import { webhookJobs } from '../webhooks/deliver.js';
 import type { JobDefinition } from './boss.js';
@@ -17,6 +18,7 @@ export function step6Jobs(deps: SystemJobDeps): JobDefinition[] {
     ...embedThingJobs(deps),
     ...embedBackfillJobs(deps),
     ...webhookJobs(deps),
+    ...labelPrintJobs(deps),
     ...transparencyJobs(deps),
   ];
 }

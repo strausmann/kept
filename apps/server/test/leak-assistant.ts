@@ -169,6 +169,14 @@ export async function fillAssistant(c: pg.ClientBase, t: Tenant, label: string):
     [t.locationId, `https://labels.${label}.example.test/print`, t.userId],
   );
 
+  // A print of several labels (1.15.0): one job with two targets, as the worker records them.
+  await c.query(
+    `INSERT INTO public.label_print_jobs (location_id, created_by, copies, status, total, targets)
+     VALUES ($1, $2, 1, 'done', 1,
+             '[{"kind":"thing","id":"00000000-0000-7000-8000-000000000001","index":1,"status":"sent"}]')`,
+    [t.locationId, t.userId],
+  );
+
   // Share links (1.5): a filtered list shared until next month (the token is fake).
   await c.query(
     `INSERT INTO public.share_links (location_id, scope_type, filter, title, token_hash,

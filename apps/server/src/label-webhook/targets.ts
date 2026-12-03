@@ -19,8 +19,9 @@ import type { PrintContext } from './print-many.js';
 // GET /api/v1/locations/:id/label-webhook/targets
 //     ?place=<id> | ?container=<id>      the place, or the thing that holds the others
 //     &which=unprinted|all               unprinted (default): only labels never printed
-//     &depth=direct|all                  direct (default): what lies right here;
-//                                        all: the places inside it and everything in them
+//     &depth=direct|all                  all (default, as "Label everything here" always was): the
+//                                        places inside it and everything in them;
+//                                        direct: only what lies right here
 //     &self=0|1                          with the place's or container's own label first
 //   → {targets: [{kind, id, name, shortCode}], pending, more}
 //
@@ -31,19 +32,19 @@ import type { PrintContext } from './print-many.js';
 // one. `more` is what a list this long leaves out.
 
 const IdParams = z.object({ id: z.uuid() });
-const Query = z
+export const Query = z
   .strictObject({
     place: z.uuid().optional(),
     container: z.uuid().optional(),
     which: z.enum(['unprinted', 'all']).default('unprinted'),
-    depth: z.enum(['direct', 'all']).default('direct'),
+    depth: z.enum(['direct', 'all']).default('all'),
     self: z.enum(['0', '1']).default('0'),
   })
   .refine((q) => (q.place === undefined) !== (q.container === undefined), {
     message: 'Name a place or a container, one of them.',
   });
 
-const Answer = z.object({
+export const Answer = z.object({
   targets: z.array(
     z.object({
       kind: z.enum(['thing', 'place']),
@@ -57,7 +58,7 @@ const Answer = z.object({
   more: z.number().int(),
 });
 
-type Node = {
+export type Node = {
   kind: 'thing' | 'place';
   id: string;
   name: string;
@@ -111,7 +112,7 @@ export function targetRoutes(app: KeptApp, deps: InventoryDeps, ctx: PrintContex
   );
 }
 
-async function targetsOf(
+export async function targetsOf(
   client: pg.ClientBase,
   locationId: string,
   q: z.infer<typeof Query>,
@@ -224,4 +225,37 @@ async function targetsOf(
     pending: candidates.length - printable.length,
     more: printable.length - kept.length,
   };
+}
+
+/**
+ * A piece of furniture's compartments, in counting order, with the furniture's own label first
+ * when asked: the list "Print their labels" prints. A place that is not furniture has none.
+ */
+export async function compartmentTargets(
+  client: pg.ClientBase,
+  locationId: string,
+  placeId: string,
+  self: boolean,
+): Promise<Node[]> {
+  const { rows: rootRows } = await client.query<PlaceRow>(
+    `SELECT ${PLACE_COLUMNS} FROM public.places p
+      WHERE p.id = $1 AND p.location_id = $2 AND p.deleted_at IS NULL AND NOT p.is_unplaced`,
+    [placeId, locationId],
+  );
+  const root = rootRows[0];
+  if (!root) throw notFound();
+  const { rows: kids } = await client.query<PlaceRow>(
+    `SELECT ${PLACE_COLUMNS} FROM public.places p
+      WHERE p.parent_id = $1 AND p.deleted_at IS NULL AND p.cell IS NOT NULL
+      ORDER BY ${placeOrderSql('p')}`,
+    [placeId],
+  );
+  const places = inCountingOrder(root, kids).filter((k) => parseCell(k.cell));
+  return [...(self ? [root] : []), ...places].map((r) => ({
+    kind: 'place' as const,
+    id: r.id,
+    name: r.name,
+    code: r.code,
+    printed: r.printed,
+  }));
 }

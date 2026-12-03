@@ -25,6 +25,7 @@ import type { SecretKeys } from '../crypto/keyring.js';
 import type { Pools } from '../db/pools.js';
 import { withSystem } from '../db/scope.js';
 import { sendInviteMail } from '../invites/mail-job.js';
+import type { LabelPrintOptions } from '../label-webhook/print-worker.js';
 import { expireMemberships, notifyOwnerNewMember } from '../locations/membership-jobs.js';
 import type { Mailer } from '../mail/mailer.js';
 import type { ChannelSenders } from '../reminders/channel.js';
@@ -83,6 +84,8 @@ export type SystemJobDeps = {
   /** Step 8 (D65): the opt-in update check's inputs, KEPT_SOURCE_URL and KEPT_UPDATE_CHECK.
    * Omitted: the `update-check` job never asks. */
   updates?: { sourceUrl: string | null; updateCheck: boolean | undefined } | null;
+  /** kept#624: the `label-print` job's pace and timeouts; tests move them. Omitted: the defaults. */
+  labelPrint?: LabelPrintOptions;
 };
 
 export type BackupJobConfig = {

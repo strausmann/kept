@@ -30,6 +30,9 @@ export const REQUEST_QUEUES = [
   // Step 8 (T10): Admin → Backups' "Run now", `{kind: 'manual', runId}`. A system job: the
   // worker's backup runs it as kept_owner, re-reading the settings; the data holds no secret.
   'backup',
+  // kept#624: a print of several labels to a location's label webhook, `{printJobId}`; a system
+  // job that re-assumes the creator's scope from the job's row (label-webhook/print-worker.ts).
+  'label-print',
 ] as const;
 export type RequestQueue = (typeof REQUEST_QUEUES)[number];
 

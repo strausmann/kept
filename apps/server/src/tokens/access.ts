@@ -105,6 +105,8 @@ export const TOKEN_ROUTES: Readonly<Record<string, Exclude<TokenAccess, 'none'>>
   'POST /api/v1/locations/:id/label-webhook/print': 'write',
   // …and several at once, one request each to the receiver (the same labels, one call).
   'POST /api/v1/locations/:id/label-webhook/print-many': 'write',
+  // …and what became of it, for the script that made it.
+  'GET /api/v1/locations/:id/label-webhook/print-jobs/:jobId': 'read',
   // Undo: a token undoes only its own changes (audit/undo.ts).
   'POST /api/v1/audit/:eventId/undo': 'write',
   'POST /api/v1/audit/undo': 'write',

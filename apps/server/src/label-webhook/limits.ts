@@ -9,7 +9,5 @@ export const TESTS_PER_MINUTE = 6;
 export const PRINTS_PER_MINUTE = 300;
 export const MAX_COPIES = LABEL_WEBHOOK_MAX_COPIES;
 
-/** Targets in one print-many call. */
-export const MAX_TARGETS = 100;
-/** Labels in one job, which may take several calls, and in one listing of a place's contents. */
-export const MAX_JOB_LABELS = 1000;
+/** Labels in one print job (one print-many call), and in one listing of a place's contents. */
+export const MAX_JOB_LABELS = 500;

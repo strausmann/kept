@@ -35,9 +35,11 @@ const SYSTEM_TABLES = [
  * the hooks they send to (read, and marked failing) and the deliveries they record;
  * and the worker's boot guard's (0091): the release history it reads and stamps; and
  * the `report-schedules` job's (1.3): the schedules it reads and marks as run; and the
- * `mail-in` job's (0120): the mailboxes it polls and the messages it records.
+ * `mail-in` job's (0120): the mailboxes it polls and the messages it records; and the
+ * `label-print` job's (0190): the print jobs it works off.
  * Each kept_system policy names its job in a comment. */
 const SYSTEM_JOB_TABLES = [
+  'label_print_jobs',
   'mailbox_messages',
   'mailboxes',
   'notification_channels',
