@@ -10,7 +10,7 @@ import { type Receiver, startReceiver } from '../../test/receiver.js';
 import { createLocation, createThing, type Loc, ok, own, place } from '../../test/things.js';
 import { limiterKey } from '../auth/sign-in-limiter.js';
 import type { Keyring, MasterKey } from '../crypto/envelope.js';
-import { fixedSecretKeys } from '../crypto/keyring.js';
+import { fixedSecretKeys, type SecretKeys } from '../crypto/keyring.js';
 import { createLogger } from '../http/logger.js';
 import type { Resolve } from '../net/ssrf.js';
 import { postWebhook, verifyWebhook } from '../notify/webhook.js';
@@ -48,6 +48,15 @@ let drill: string;
 let secondThing: string;
 let ottoThing: string;
 let since = new Date();
+/** A key file that can be re-read, or not (a rotation made while the server runs). */
+const keyFile = { unreadable: false };
+const flakyKeys = (): SecretKeys => ({
+  get: () => ({ current: master, keyring }),
+  refresh: async () => {
+    if (keyFile.unreadable) throw new Error('the key file cannot be read');
+    return false;
+  },
+});
 
 /** A name the tests may hold back mid-lookup, to open the window between a save's first read and
  * its write (the lookup is the one step the caller's own host controls the length of). */
@@ -196,7 +205,7 @@ beforeAll(async () => {
   other = await startReceiver({ tls: false });
   t = await peopleApp(db, {
     publicUrl: 'https://kept.example',
-    secretKeys: fixedSecretKeys({ current: master, keyring }),
+    secretKeys: flakyKeys(),
     labelWebhookTimeoutMs: TIMEOUT_MS,
     labelWebhookResolve: resolveHost,
     logger: createLogger(
@@ -231,6 +240,7 @@ beforeEach(async () => {
     r.hang(false);
   }
   await setPrivate(true);
+  keyFile.unreadable = false;
   await own(db, 'DELETE FROM public.label_webhooks');
   await own(db, `DELETE FROM public.location_modules WHERE module = 'labels'`);
   await db.pools.auth.query('DELETE FROM auth.sign_in_failures WHERE key = ANY ($1)', [
@@ -430,6 +440,24 @@ describe('what a member may learn', () => {
     const res = await status(otto);
     expect(res.statusCode).toBe(404);
     expect(res.body).not.toContain('"configured":true');
+  });
+
+  it('status_is_not_a_500_when_the_key_file_cannot_be_reread', async () => {
+    ok(await put(ivy));
+    // A rotation re-wrapped the row to a key version this server's ring does not hold yet, and
+    // the file that would say so can't be read: the member's button stays the browser's.
+    await own(
+      db,
+      `UPDATE public.label_webhooks SET config_ciphertext = jsonb_set(config_ciphertext, '{kv}', '9')`,
+    );
+    keyFile.unreadable = true;
+    for (const who of [louis, ivy]) {
+      const res = await status(who);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toEqual({ configured: false });
+    }
+    expect(logLines.join('\n')).toContain('the saved webhook could not be checked');
+    expect(logLines.join('\n')).not.toContain(SECRET);
   });
 });
 
@@ -752,6 +780,39 @@ describe('when the receiver or the network fails', () => {
     // Saving again repairs it, without the old secret.
     const { secret: _omitted, ...withoutSecret } = base();
     expect(ok(await put(ivy, withoutSecret)).webhook).toMatchObject({ hasSecret: false });
+  });
+
+  it('a_save_that_asks_to_keep_the_secret_of_a_row_changed_behind_the_seal_is_a_409', async () => {
+    ok(await put(ivy));
+    await own(db, 'ALTER TABLE public.label_webhooks DISABLE TRIGGER bind_target');
+    try {
+      await own(db, 'UPDATE public.label_webhooks SET url = $1', [`${other.url}/moved`]);
+    } finally {
+      await own(db, 'ALTER TABLE public.label_webhooks ENABLE TRIGGER bind_target');
+    }
+    const before = await own<{ c: unknown }>(
+      db,
+      'SELECT config_ciphertext AS c FROM public.label_webhooks',
+    );
+    // The form of a person who changed nothing: the address as the page shows it (the column),
+    // no secret field. The secret sealed with the old address is not theirs to carry along.
+    const res = await put(ivy, {
+      url: `${other.url}/moved`,
+      headerName: 'X-Api-Key',
+      params: PARAMS,
+    });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().hint).toMatch(/secret can't be kept/);
+    // Nothing was saved, and the secret is not in the answer.
+    expect(
+      await own<{ c: unknown }>(db, 'SELECT config_ciphertext AS c FROM public.label_webhooks'),
+    ).toEqual(before);
+    expect(res.body).not.toContain(SECRET);
+    // A new secret, or null, repairs it, as for a value that can't be opened.
+    expect(
+      ok(await put(ivy, { url: `${other.url}/moved`, headerName: 'X-Api-Key', secret: null }))
+        .webhook,
+    ).toMatchObject({ hasSecret: false });
   });
 });
 

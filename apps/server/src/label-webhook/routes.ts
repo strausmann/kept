@@ -1,5 +1,5 @@
-import { LABEL_WEBHOOK_MAX_COPIES, newId } from '@kept/shared';
-import type { FastifyRequest } from 'fastify';
+import { newId } from '@kept/shared';
+import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import { allowPrivateAddresses } from '../ai/runtime.js';
@@ -199,7 +199,7 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
 
   /** Whether a print could go out: the webhook opens and agrees with its columns. The member's
    * button must not offer a webhook that can only answer 409 until an admin repairs it. */
-  async function usable(locationId: string): Promise<boolean> {
+  async function usable(locationId: string, log?: FastifyBaseLogger): Promise<boolean> {
     try {
       return (await openLabelWebhook(pools.system, keysOf, locationId)) !== null;
     } catch (e) {
@@ -208,7 +208,11 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
       }
       // No secret keys on this server: nothing sealed can be sent to.
       if (e instanceof AppError && e.status === 503) return false;
-      throw e;
+      // Anything else (the key file can't be re-read after a rotation, say) is the server's own
+      // trouble, not a reason for the member's print button to fail with a 500: the button stays
+      // the browser's, and the log says why.
+      log?.error({ err: e }, 'label webhook status: the saved webhook could not be checked');
+      return false;
     }
   }
 
@@ -288,12 +292,13 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
         // what kept_system reads here is the state the lock covers. A row that no longer matches
         // its sealed copy (edited behind Kept's back) or that this server can't open (no key, a
         // damaged value) is repaired by this save: it is sealed afresh, with no secret carried
-        // over, and the old state is never needed.
+        // over, and the old state is never needed. (Asking to keep its secret is a 409, below.)
         let cannotOpen = false;
         const prior = held
           ? await openLabelWebhook(pools.system, keysOf, locationId).catch((e: unknown) => {
-              if (e instanceof LabelWebhookTargetMismatch) return null;
-              if (e instanceof LabelWebhookUnreadable) {
+              // A mismatch is as unreadable as a damaged value: the sealed secret belongs to
+              // another target than the columns name, so it can't be carried over either.
+              if (e instanceof LabelWebhookTargetMismatch || e instanceof LabelWebhookUnreadable) {
                 cannotOpen = true;
                 return null;
               }
@@ -453,7 +458,7 @@ export async function labelWebhookRoutes(app: KeptApp, deps: InventoryDeps): Pro
       });
       // "Set up" means one that can be sent to: a row this server can't open is not, until an
       // admin saves it again or removes it (the print button then stays the browser's).
-      return { configured: configured && (await usable(locationId)) };
+      return { configured: configured && (await usable(locationId, req.log)) };
     },
   );
 
